@@ -439,3 +439,171 @@ button:disabled {
     gap: 8px;
     align-items: center
 }
+
+/* ---- v3 additions ---- */
+.settings {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px
+}
+
+.settings label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    color: var(--muted);
+    font-size: .85rem
+}
+
+select {
+    font: inherit;
+    color: var(--text);
+    background: var(--bg2);
+    border: 1.5px solid var(--line);
+    border-radius: 8px;
+    padding: 10px
+}
+
+select:disabled {
+    opacity: .7
+}
+
+.loc-bar {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    justify-content: space-between;
+    border-style: solid;
+    border-color: var(--amber)
+}
+
+.loc-bar button {
+    flex-shrink: 0
+}
+
+.notice.warn {
+    border-style: solid;
+    border-color: var(--hunter);
+    color: var(--hunter)
+}
+
+.map-wrap {
+    position: relative
+}
+
+.map-btn {
+    position: absolute;
+    left: 10px;
+    bottom: 10px;
+    z-index: 2
+}
+
+.chat-fab {
+    position: fixed;
+    right: 16px;
+    bottom: 20px;
+    z-index: 12;
+    border-radius: 999px;
+    background: var(--amber);
+    border-color: var(--amber);
+    color: #1a1405;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, .4)
+}
+
+.badge {
+    display: inline-block;
+    min-width: 20px;
+    padding: 0 6px;
+    margin-left: 4px;
+    border-radius: 999px;
+    background: var(--hunter);
+    color: #fff;
+    font-size: .8rem;
+    text-align: center
+}
+
+.chat-overlay {
+    align-items: flex-end;
+    padding: 0;
+    z-index: 14
+}
+
+.chat-sheet {
+    max-width: 560px;
+    height: 75vh;
+    border-radius: 14px 14px 0 0;
+    margin: 0 auto
+}
+
+.chat-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px
+}
+
+.tabs {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap
+}
+
+.tab {
+    padding: 6px 12px;
+    font-size: .9rem
+}
+
+.tab.active {
+    background: var(--amber);
+    border-color: var(--amber);
+    color: #1a1405
+}
+
+.tab .dot-n {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--hunter);
+    margin-left: 6px
+}
+
+.chat-log {
+    flex: 1;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 4px 0
+}
+
+.msg {
+    max-width: 85%;
+    background: var(--bg2);
+    border-radius: 10px;
+    padding: 8px 12px;
+    align-self: flex-start;
+    overflow-wrap: anywhere
+}
+
+.msg.mine {
+    align-self: flex-end;
+    background: #24404f
+}
+
+.msg .who {
+    display: block;
+    font-size: .75rem;
+    color: var(--muted);
+    margin-bottom: 2px
+}
+
+.empty-chat {
+    color: var(--muted);
+    text-align: center;
+    margin-top: 20px
+}
+
+#req-overlay {
+    z-index: 16
+}

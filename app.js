@@ -1,49 +1,67 @@
-/* ===== Manhunt v2 — Firebase + MapLibre + hunter catching ===== */
+/* ===== Manhunt v3 — Firebase + MapLibre ===== */
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { getDatabase, ref, onValue, get, set, update, remove, runTransaction, serverTimestamp }
+import { getDatabase, ref, onValue, get, set, update, remove, runTransaction, serverTimestamp, push, query, limitToLast }
     from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 import { firebaseConfig } from "./firebase-config.js";
 
 const CONFIG = {
     MAX_PLAYERS: 20,
     MIN_PLAYERS: 3,            // set to 1 while testing alone
-    HIDE_SECONDS: 5 * 60,
-    PING_SECONDS: 90,
     MAP_STYLE: "https://tiles.openfreemap.org/styles/liberty"
 };
+const DEFAULTS = { hide: 300, ping: 90, duration: 0, radius: 0 };   // seconds / meters
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmt = s => { s = Math.max(0, Math.ceil(s)); return String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0"); };
+const fmtLen = s => s % 60 === 0 ? (s / 60) + (s === 60 ? " minute" : " minutes") : s + " seconds";
+const fmtDist = m => m < 1000 ? Math.round(m) + " m" : (m / 1000).toFixed(1) + " km";
 const uid = () => Math.random().toString(36).slice(2, 10);
+const buzz = p => { try { navigator.vibrate && navigator.vibrate(p); } catch (e) { } };
 const ROLE_NAMES = { hunter: "Hunter", hider: "Hider", spy: "Spy" };
 const ROLE_TEXT = {
-    hunter: "Wait while the hiders hide. When the timer ends you get a ping of their locations every 1m30s. Tag them and tap Catch. One of your fellow 'hunters' is the spy, and you get one accusation.",
-    hider: "You have 5 minutes to hide. Stay out of sight. Hunters see your location on the map every 1m30s.",
+    hunter: "Wait while the hiders hide. When the timer ends you get a ping of their locations. Tag a hider, then tap Catch and they confirm. One of your fellow 'hunters' is the spy, and you get one accusation.",
+    hider: "Get out of sight before the timer ends. Hunters see your location on the map at every ping.",
     spy: "You're a hider who looks like a hunter. Blend in with the hunters and avoid being accused. If you're never caught, you win."
 };
 function showScreen(id) { document.querySelectorAll(".screen").forEach(s => s.classList.toggle("active", s.id === id)); }
 function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1));[a[i], a[j]] = [a[j], a[i]]; } return a; }
 let toastTimer;
 function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.remove("hidden"); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.add("hidden"), 4000); }
+function dist(a, b) {
+    const R = 6371000, rad = x => x * Math.PI / 180, dLa = rad(b.lat - a.lat), dLo = rad(b.lng - a.lng);
+    const h = Math.sin(dLa / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLo / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(h));
+}
+function circle(lat, lng, r) {
+    const pts = [], d = r / 6371000, la = lat * Math.PI / 180, lo = lng * Math.PI / 180;
+    for (let i = 0; i <= 64; i++) {
+        const b = i / 64 * 2 * Math.PI;
+        const la2 = Math.asin(Math.sin(la) * Math.cos(d) + Math.cos(la) * Math.sin(d) * Math.cos(b));
+        const lo2 = lo + Math.atan2(Math.sin(b) * Math.sin(d) * Math.cos(la), Math.cos(d) - Math.sin(la) * Math.sin(la2));
+        pts.push([lo2 * 180 / Math.PI, la2 * 180 / Math.PI]);
+    }
+    return { type: "Feature", geometry: { type: "Polygon", coordinates: [pts] } };
+}
 
 /* ---------- State ---------- */
 const me = { id: null, name: localStorage.getItem("mh_name") || "" };
-let currentCode = sessionStorage.getItem("mh_code") || null;
+let currentCode = localStorage.getItem("mh_code") || null;
 let game = null, gameLoaded = false, unwatch = null, serverOffset = 0, ready = false;
 let leaving = false, endingSent = false, lastEventId = null, eventsSeeded = false;
-let lastRound = null, lastSig = "";
+let lastRound = null, lastSig = "", reqSeen = null, boundsWarned = false;
 const ackedRounds = new Set();
 let db, auth;
 const now = () => Date.now() + serverOffset;
 const gref = () => ref(db, `games/${currentCode}`);
 const plist = g => Object.entries(g.players || {}).map(([id, p]) => ({ id, ...p })).sort((a, b) => (a.joinedAt || 0) - (b.joinedAt || 0));
+const S = () => Object.assign({}, DEFAULTS, game && game.settings);
 
 /* ---------- Boot ---------- */
 async function init() {
     if (!firebaseConfig.apiKey || !firebaseConfig.databaseURL) {
-        $("setup-msg").textContent = "Add your Firebase config to firebase-config.js. See the setup steps.";
+        $("setup-msg").textContent = "Add your Firebase config to firebase-config.js.";
         showScreen("s-setup"); return;
     }
     try {
@@ -66,7 +84,7 @@ function watch(code) {
     gameLoaded = false; game = null; eventsSeeded = false; lastEventId = null;
     unwatch = onValue(ref(db, `games/${code}`), snap => {
         gameLoaded = true; game = snap.val();
-        if (!game) { if (currentCode && !leaving) { exitGame("That game no longer exists."); } return; }
+        if (!game) { if (currentCode && !leaving) exitGame("That game no longer exists."); return; }
         game.players = game.players || {};
         render();
     });
@@ -74,19 +92,20 @@ function watch(code) {
 
 function route() {
     if (!ready) return;
+    $("btn-chat").classList.toggle("hidden", !currentCode || !game);
     if (!me.name) { showScreen("s-name"); return; }
     if (!currentCode) { $("hello-name").textContent = me.name; showScreen("s-home"); return; }
     render();
 }
 
-/* ---------- Actions ---------- */
+/* ---------- Game actions ---------- */
 function setName() {
     const v = $("in-name").value.trim();
     if (v.length < 2) { $("err-name").textContent = "Usernames need at least 2 characters."; return; }
     me.name = v; localStorage.setItem("mh_name", v); $("err-name").textContent = ""; route();
 }
-function newPlayer() { return { name: me.name, joinedAt: Date.now(), caught: false }; }
-function enter(code) { currentCode = code; sessionStorage.setItem("mh_code", code); leaving = false; watch(code); route(); }
+const newPlayer = () => ({ name: me.name, joinedAt: Date.now(), caught: false, loc: lastPos ? true : false });
+function enter(code) { currentCode = code; localStorage.setItem("mh_code", code); leaving = false; watch(code); route(); startTracking(); }
 
 async function createGame() {
     const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -96,7 +115,7 @@ async function createGame() {
         tries++;
     } while ((await get(ref(db, `games/${code}`))).exists() && tries < 10);
     await set(ref(db, `games/${code}`), {
-        host: me.id, status: "lobby", round: 0, createdAt: serverTimestamp(),
+        host: me.id, status: "lobby", round: 0, createdAt: serverTimestamp(), settings: DEFAULTS,
         players: { [me.id]: newPlayer() }
     });
     enter(code);
@@ -110,7 +129,7 @@ async function joinGame() {
     try {
         const res = await runTransaction(ref(db, `games/${code}`), cur => {
             error = null;
-            if (cur === null) return null;                 // first pass may be empty; server data is retried
+            if (cur === null) return null;
             cur.players = cur.players || {};
             if (cur.players[me.id]) return cur;
             if (cur.status !== "lobby") { error = "That game has already started."; return; }
@@ -130,8 +149,7 @@ async function leave() {
     leaving = true;
     const code = currentCode;
     try {
-        const snap = await get(ref(db, `games/${code}`));
-        const g = snap.val();
+        const g = (await get(ref(db, `games/${code}`))).val();
         if (g) {
             const others = Object.keys(g.players || {}).filter(id => id !== me.id);
             if (!others.length) await remove(ref(db, `games/${code}`));
@@ -146,78 +164,158 @@ async function leave() {
 }
 function exitGame(msg) {
     if (unwatch) unwatch(); unwatch = null;
-    stopTracking(); destroyMap();
+    stopTracking(); destroyMap(); releaseAwake(); closeAllChat();
     currentCode = null; game = null; gameLoaded = false; lastRound = null; lastSig = "";
-    sessionStorage.removeItem("mh_code");
+    localStorage.removeItem("mh_code");
     if (msg) toast(msg);
     route();
 }
 
+async function changeSetting(key, value) {
+    if (!game || game.host !== me.id || game.status !== "lobby") return;
+    await update(gref(), { [`settings/${key}`]: Number(value) });
+}
+async function kick(id) {
+    if (!game || game.host !== me.id || id === me.id) return;
+    if (!confirm(`Remove ${game.players[id].name} from the game?`)) return;
+    await update(gref(), { [`players/${id}`]: null });
+}
+
 async function startGame() {
     if (!game || game.host !== me.id) return;
-    const ids = Object.keys(game.players);
-    if (ids.length < CONFIG.MIN_PLAYERS) { $("err-lobby").textContent = `Need at least ${CONFIG.MIN_PLAYERS} players.`; return; }
-    shuffle(ids);
+    const players = plist(game), s = S();
+    if (players.length < CONFIG.MIN_PLAYERS) { $("err-lobby").textContent = `Need at least ${CONFIG.MIN_PLAYERS} players.`; return; }
+    if (s.radius > 0 && !lastPos) { $("err-lobby").textContent = "Turn on your location first. The play area is centered on you."; return; }
+    const noLoc = players.filter(p => !p.loc);
+    if (noLoc.length && !confirm(`${noLoc.map(p => p.name).join(", ")} ${noLoc.length > 1 ? "haven't" : "hasn't"} turned on location yet. Start anyway?`)) return;
+    $("err-lobby").textContent = "";
+    const ids = shuffle(players.map(p => p.id));
     const hunterCount = Math.max(1, Math.floor(ids.length / 4));
     const u = {};
     ids.forEach((id, i) => {
         u[`players/${id}/role`] = i === 0 ? "spy" : i <= hunterCount ? "hunter" : "hider";
-        u[`players/${id}/caught`] = false; u[`players/${id}/accused`] = false;
+        u[`players/${id}/caught`] = false; u[`players/${id}/accused`] = false; u[`players/${id}/catchRequest`] = null;
         u[`players/${id}/lat`] = null; u[`players/${id}/lng`] = null; u[`players/${id}/ts`] = null;
     });
+    u.area = s.radius > 0 ? { lat: lastPos.lat, lng: lastPos.lng, r: s.radius } : null;
+    u["chat/hunters"] = null; u["chat/hiders"] = null;
     u.status = "playing"; u.startedAt = serverTimestamp(); u.round = (game.round || 0) + 1;
     u.endReason = null; u.event = null;
     await update(gref(), u);
 }
 async function resetLobby() {
     if (!game || game.host !== me.id) return;
-    const u = { status: "lobby", startedAt: null, endReason: null, event: null };
+    const u = { status: "lobby", startedAt: null, endReason: null, event: null, area: null };
     Object.keys(game.players).forEach(id => {
         u[`players/${id}/role`] = null; u[`players/${id}/caught`] = false; u[`players/${id}/accused`] = false;
-        u[`players/${id}/lat`] = null; u[`players/${id}/lng`] = null;
+        u[`players/${id}/catchRequest`] = null; u[`players/${id}/lat`] = null; u[`players/${id}/lng`] = null;
     });
     await update(gref(), u);
 }
-async function endGame() { await update(gref(), { status: "ended", endReason: "host" }); }
+async function endGame() { if (confirm("End the game for everyone?")) await update(gref(), { status: "ended", endReason: "host" }); }
 
+/* ---- catching: the hider always has to confirm ---- */
 async function selfCaught() {
+    if (!confirm("Tell everyone you were caught?")) return;
     await update(gref(), { [`players/${me.id}/caught`]: true, event: { id: uid(), text: `${me.name} says they were caught.` } });
 }
 async function catchPlayer(id) {
-    const p = game.players[id]; if (!p || p.caught) return;
-    if (!confirm(`Mark ${p.name} as caught?`)) return;
-    await update(gref(), { [`players/${id}/caught`]: true, event: { id: uid(), text: `${p.name} was caught.` } });
+    const p = game.players[id], mine = game.players[me.id];
+    if (!p || p.caught || p.catchRequest) return;
+    await update(gref(), { [`players/${id}/catchRequest`]: { by: me.id, byName: mine.name, type: "catch", at: Date.now() } });
+    toast(`Asked ${p.name} to confirm.`);
 }
+async function cancelRequest(id) { await update(gref(), { [`players/${id}/catchRequest`]: null }); }
 async function accuse(id) {
     const p = game.players[id], mine = game.players[me.id];
     if (!p || mine.accused) return;
     if (!confirm(`Accuse ${p.name} of being the spy? You only get one accusation.`)) return;
     const u = { [`players/${me.id}/accused`]: true };
-    if (p.role === "spy") { u[`players/${id}/caught`] = true; u.event = { id: uid(), text: `The spy was ${p.name}. They're out!` }; }
-    else u.event = { id: uid(), text: "A hunter made a wrong accusation." };
+    if (p.role === "spy") {
+        u[`players/${id}/catchRequest`] = { by: me.id, byName: mine.name, type: "accuse", at: Date.now() };
+        toast("Accusation sent. Waiting for a response.");
+    } else u.event = { id: uid(), text: "A hunter made a wrong accusation." };
+    await update(gref(), u);
+}
+async function respondRequest(accept) {
+    const mine = game.players[me.id], req = mine && mine.catchRequest;
+    if (!req) return;
+    const u = { [`players/${me.id}/catchRequest`]: null };
+    if (accept) {
+        u[`players/${me.id}/caught`] = true;
+        u.event = { id: uid(), text: req.type === "accuse" ? `The spy was ${mine.name}. They're out!` : `${mine.name} was caught.` };
+    } else u.event = { id: uid(), text: req.type === "accuse" ? "The accusation was denied." : `${mine.name} says they weren't caught.` };
     await update(gref(), u);
 }
 
-/* ---------- Location + map ---------- */
-let watchId = null, lastSave = 0, lastPos = null, centered = false;
-let map = null, myMarker = null, pingMarkers = [], lastPing = -1, pingSnapshot = [];
-
+/* ---------- Location ---------- */
+let watchId = null, lastPos = null, centered = false, locState = "unknown";
+const LOC_MSGS = {
+    unknown: "Turn on location so the game can work.",
+    insecure: "Location only works on a secure (https) link. Open your GitHub Pages link instead of a local network address.",
+    denied: "Location is blocked. In your browser, tap the lock icon by the address bar, set Location to Allow, then reload. On iPhone also check Settings > Privacy > Location Services.",
+    unavailable: "Couldn't get your location. Make sure location is on in your phone settings."
+};
+function setLoc(state) {
+    locState = state;
+    document.querySelectorAll(".loc-bar").forEach(el => {
+        el.classList.toggle("hidden", state === "ok");
+        el.querySelector(".loc-msg").textContent = LOC_MSGS[state] || LOC_MSGS.unknown;
+        el.querySelector("button").classList.toggle("hidden", state === "insecure");
+    });
+}
+function onPos(pos) {
+    lastPos = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+    if (locState !== "ok") setLoc("ok");
+    placeMe();
+    if (map && !centered) { map.jumpTo({ center: [lastPos.lng, lastPos.lat], zoom: 17 }); centered = true; }
+    const mine = game && game.players && game.players[me.id];
+    if (mine && !mine.loc && currentCode) update(ref(db, `games/${currentCode}/players/${me.id}`), { loc: true });
+    checkBounds();
+}
+function onPosErr(e) {
+    if (e.code === 1) setLoc("denied");
+    else if (!lastPos) setLoc("unavailable");
+}
 function startTracking() {
-    if (watchId !== null || !navigator.geolocation) return;
-    watchId = navigator.geolocation.watchPosition(pos => {
-        lastPos = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-        placeMe();
-        if (map && !centered) { map.jumpTo({ center: [lastPos.lng, lastPos.lat], zoom: 17 }); centered = true; }
-        const mine = game && game.players[me.id];
-        if (mine && mine.role !== "hunter" && game.status === "playing" && Date.now() - lastSave > 5000) {
-            lastSave = Date.now();
-            update(ref(db, `games/${currentCode}/players/${me.id}`), { lat: lastPos.lat, lng: lastPos.lng, ts: Date.now() });
-        }
-    }, () => { $("map-status").textContent = "Location blocked. Allow location access so the game can work."; },
-        { enableHighAccuracy: true, maximumAge: 2000 });
+    if (watchId !== null) return;
+    if (!window.isSecureContext) { setLoc("insecure"); return; }
+    if (!navigator.geolocation) { setLoc("unavailable"); return; }
+    watchId = navigator.geolocation.watchPosition(onPos, onPosErr, { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 });
+}
+function enableLocation() {
+    if (!window.isSecureContext) { setLoc("insecure"); return; }
+    if (!navigator.geolocation) { setLoc("unavailable"); return; }
+    navigator.geolocation.getCurrentPosition(onPos, onPosErr, { enableHighAccuracy: true, timeout: 20000 });
+    startTracking();
 }
 function stopTracking() { if (watchId !== null) navigator.geolocation.clearWatch(watchId); watchId = null; centered = false; }
+function checkBounds() {
+    const a = game && game.status === "playing" && game.area;
+    if (!a || !lastPos) { $("bounds-warn").classList.add("hidden"); return; }
+    const out = dist(lastPos, a) > a.r;
+    $("bounds-warn").classList.toggle("hidden", !out);
+    if (out && !boundsWarned) { boundsWarned = true; toast("You left the play area."); buzz(300); }
+    if (!out) boundsWarned = false;
+}
+function pushLocation() {
+    if (!game || game.status !== "playing" || !lastPos) return;
+    const mine = game.players[me.id];
+    if (!mine || mine.role === "hunter" || mine.caught) return;
+    update(ref(db, `games/${currentCode}/players/${me.id}`), { lat: lastPos.lat, lng: lastPos.lng, ts: Date.now() });
+}
+setInterval(pushLocation, 5000);
 
+/* keep the screen on during a game */
+let wakeLock = null;
+async function keepAwake() {
+    try { if ("wakeLock" in navigator && !wakeLock) { wakeLock = await navigator.wakeLock.request("screen"); wakeLock.addEventListener("release", () => { wakeLock = null; }); } } catch (e) { }
+}
+function releaseAwake() { try { if (wakeLock) wakeLock.release(); } catch (e) { } wakeLock = null; }
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && game && game.status === "playing") keepAwake(); });
+
+/* ---------- Map ---------- */
+let map = null, myMarker = null, pingMarkers = [], lastPing = -1, pingSnapshot = [];
 function ensureMap() {
     if (map) return;
     try {
@@ -246,6 +344,78 @@ function drawPings() {
         pingMarkers.push(new maplibregl.Marker({ element: el }).setLngLat([p.lng, p.lat]).addTo(map));
     });
 }
+function drawArea() {
+    if (!map || !game || !game.area) return;
+    const a = game.area;
+    const go = () => {
+        const data = circle(a.lat, a.lng, a.r);
+        if (map.getSource("area")) map.getSource("area").setData(data);
+        else {
+            map.addSource("area", { type: "geojson", data });
+            map.addLayer({ id: "area-fill", type: "fill", source: "area", paint: { "fill-color": "#f2b134", "fill-opacity": 0.08 } });
+            map.addLayer({ id: "area-line", type: "line", source: "area", paint: { "line-color": "#f2b134", "line-width": 3, "line-dasharray": [2, 2] } });
+        }
+    };
+    if (map.isStyleLoaded()) go(); else map.once("load", go);
+}
+
+/* ---------- Chat ---------- */
+const CHAT_NAMES = { all: "Everyone", hunters: "Hunters", hiders: "Hiders" };
+const chatSubs = {}, chatData = {}, lastRead = {};
+let chatOpen = false, chatTab = "all", lastSent = 0;
+function wantedChannels(mine) {
+    if (game && game.status === "playing" && mine) {
+        if (mine.role === "hunter") return ["all", "hunters"];
+        if (mine.role === "hider") return ["all", "hiders"];
+        if (mine.role === "spy") return ["all", "hunters", "hiders"];
+    }
+    return ["all"];
+}
+function syncChat(mine) {
+    const want = wantedChannels(mine);
+    Object.keys(chatSubs).forEach(ch => { if (!want.includes(ch)) { chatSubs[ch](); delete chatSubs[ch]; delete chatData[ch]; delete lastRead[ch]; } });
+    want.forEach(ch => {
+        if (chatSubs[ch]) return;
+        const q = query(ref(db, `games/${currentCode}/chat/${ch}`), limitToLast(50));
+        chatSubs[ch] = onValue(q, snap => {
+            const arr = []; snap.forEach(c => { arr.push(c.val()); });
+            chatData[ch] = arr;
+            if (lastRead[ch] === undefined) lastRead[ch] = arr.length ? Math.max(...arr.map(m => m.at || 0)) : 0;
+            if (chatOpen && ch === chatTab) markRead(ch);
+            renderChat(); renderChatBadge();
+        });
+    });
+    if (!want.includes(chatTab)) chatTab = "all";
+}
+function closeAllChat() {
+    Object.keys(chatSubs).forEach(ch => { chatSubs[ch](); delete chatSubs[ch]; });
+    Object.keys(chatData).forEach(k => delete chatData[k]); Object.keys(lastRead).forEach(k => delete lastRead[k]);
+    chatOpen = false; chatTab = "all"; $("chat").classList.add("hidden");
+}
+const unread = ch => (chatData[ch] || []).filter(m => m.uid !== me.id && (m.at || 0) > (lastRead[ch] || 0)).length;
+function markRead(ch) { const a = chatData[ch] || []; if (a.length) lastRead[ch] = Math.max(...a.map(m => m.at || 0)); }
+function renderChatBadge() {
+    const total = Object.keys(chatSubs).reduce((n, ch) => n + (chatOpen && ch === chatTab ? 0 : unread(ch)), 0);
+    const b = $("chat-badge"); b.textContent = total; b.classList.toggle("hidden", !total);
+}
+function renderChat() {
+    if (!chatOpen) return;
+    $("chat-tabs").innerHTML = Object.keys(chatSubs).map(ch =>
+        `<button class="mini tab${ch === chatTab ? " active" : ""}" data-ch="${ch}" type="button">${CHAT_NAMES[ch]}${ch !== chatTab && unread(ch) ? '<span class="dot-n"></span>' : ""}</button>`).join("");
+    const msgs = chatData[chatTab] || [];
+    $("chat-log").innerHTML = msgs.length
+        ? msgs.map(m => `<div class="msg${m.uid === me.id ? " mine" : ""}"><span class="who">${esc(m.name)}</span>${esc(m.text)}</div>`).join("")
+        : `<div class="empty-chat">No messages yet.</div>`;
+    $("chat-log").scrollTop = $("chat-log").scrollHeight;
+}
+function openChat() { chatOpen = true; markRead(chatTab); $("chat").classList.remove("hidden"); renderChat(); renderChatBadge(); }
+function closeChat() { chatOpen = false; $("chat").classList.add("hidden"); renderChatBadge(); }
+function sendChat() {
+    const text = $("chat-input").value.trim();
+    if (!text || !currentCode || Date.now() - lastSent < 700) return;
+    lastSent = Date.now(); $("chat-input").value = "";
+    push(ref(db, `games/${currentCode}/chat/${chatTab}`), { uid: me.id, name: me.name, text: text.slice(0, 200), at: serverTimestamp() });
+}
 
 /* ---------- Rendering ---------- */
 function shownRole(p, viewer) {
@@ -261,6 +431,9 @@ function render() {
     const players = plist(game);
     const mine = game.players[me.id];
     if (!mine) { if (!leaving) exitGame("You were removed from the game."); return; }
+    const s = S();
+    $("btn-chat").classList.remove("hidden");
+    syncChat(mine);
 
     /* toast for game events */
     if (game.event) {
@@ -269,18 +442,29 @@ function render() {
     }
     eventsSeeded = true;
 
+    /* rules text follows the host's settings */
+    $("rule-hide").textContent = fmtLen(s.hide); $("rule-ping").textContent = fmtLen(s.ping);
+
     if (game.status === "lobby") {
-        stopTracking(); destroyMap(); lastRound = null; endingSent = false;
+        destroyMap(); lastRound = null; endingSent = false; releaseAwake();
+        $("req-overlay").classList.add("hidden"); $("bounds-warn").classList.add("hidden");
+        startTracking();
         showScreen("s-lobby");
         $("lobby-code").textContent = currentCode;
         $("lobby-count").textContent = `${players.length}/${CONFIG.MAX_PLAYERS}`;
-        const sig = "L" + JSON.stringify(players.map(p => [p.id, p.name])) + game.host;
+        const isHost = game.host === me.id;
+        const sig = "L" + JSON.stringify(players.map(p => [p.id, p.name, !!p.loc])) + game.host;
         if (sig !== lastSig) {
             lastSig = sig;
             $("lobby-list").innerHTML = players.map(p =>
-                `<li><span>${esc(p.name)}</span><span class="tag">${[p.id === game.host ? "Host" : "", p.id === me.id ? "You" : ""].filter(Boolean).join(" · ")}</span></li>`).join("");
+                `<li><span>${esc(p.name)}</span><span class="actions"><span class="tag">${[p.id === game.host ? "Host" : "", p.id === me.id ? "You" : "", p.loc ? "Location on" : "Location off"].filter(Boolean).join(" · ")}</span>${isHost && p.id !== me.id ? `<button class="mini danger" data-act="kick" data-id="${p.id}" type="button">Remove</button>` : ""}</span></li>`).join("");
         }
-        const isHost = game.host === me.id;
+        ["hide", "ping", "duration", "radius"].forEach(k => {
+            const el = $("set-" + k);
+            if (document.activeElement !== el) el.value = String(s[k]);
+            el.disabled = !isHost;
+        });
+        $("settings-hint").textContent = isHost ? (s.radius > 0 ? "The play area is centered on your location when you start." : "") : "Only the host can change settings.";
         $("btn-start").classList.toggle("hidden", !isHost);
         $("btn-start").disabled = players.length < CONFIG.MIN_PLAYERS;
         $("lobby-hint").textContent = isHost
@@ -289,14 +473,14 @@ function render() {
         return;
     }
 
-    if (game.status === "ended") { renderEnd(players, mine); return; }
+    if (game.status === "ended") { renderEnd(players); return; }
 
-    /* playing */
+    /* ---- playing ---- */
     showScreen("s-game");
     const isHunter = mine.role === "hunter";
     if (lastRound !== game.round) {
-        lastRound = game.round; lastPing = -1; pingSnapshot = []; endingSent = false; lastSig = "";
-        destroyMap(); ensureMap(); startTracking();
+        lastRound = game.round; lastPing = -1; pingSnapshot = []; endingSent = false; lastSig = ""; reqSeen = null; boundsWarned = false;
+        destroyMap(); ensureMap(); drawArea(); startTracking(); keepAwake(); pushLocation();
     }
     if (!ackedRounds.has(game.round)) {
         $("role-reveal").classList.remove("hidden");
@@ -310,39 +494,55 @@ function render() {
     $("btn-end").classList.toggle("hidden", game.host !== me.id);
     $("btn-caught").classList.toggle("hidden", isHunter);
     $("btn-caught").disabled = !!mine.caught;
+    checkBounds();
 
-    /* win check: everyone who isn't a hunter is caught */
-    const runners = players.filter(p => p.role !== "hunter");
-    if (!endingSent && runners.length && runners.every(p => p.caught)) {
-        endingSent = true; update(gref(), { status: "ended", endReason: "allCaught" });
+    /* a hunter asked this player to confirm a catch */
+    const req = mine.catchRequest && !mine.caught ? mine.catchRequest : null;
+    $("req-overlay").classList.toggle("hidden", !req);
+    if (req) {
+        $("req-text").textContent = req.type === "accuse"
+            ? `${req.byName} is accusing you of being the spy. Were you caught?`
+            : `${req.byName} says they caught you. Were you caught?`;
+        if (reqSeen !== req.at) { reqSeen = req.at; buzz([200, 100, 200]); }
     }
 
-    /* clock */
     const elapsed = (now() - game.startedAt) / 1000;
-    if (elapsed < CONFIG.HIDE_SECONDS) {
+
+    /* end conditions */
+    const runners = players.filter(p => p.role !== "hunter");
+    if (!endingSent) {
+        if (runners.length && runners.every(p => p.caught)) { endingSent = true; update(gref(), { status: "ended", endReason: "allCaught" }); }
+        else if (s.duration > 0 && elapsed >= s.duration) { endingSent = true; update(gref(), { status: "ended", endReason: "time" }); }
+    }
+    $("time-left").textContent = s.duration > 0 ? `Game ends in ${fmt(s.duration - elapsed)}` : "";
+
+    /* clock + pings */
+    if (elapsed < s.hide) {
         $("clock-label").textContent = isHunter ? "Hiders are hiding" : "Time to hide";
-        $("clock-time").textContent = fmt(CONFIG.HIDE_SECONDS - elapsed);
+        $("clock-time").textContent = fmt(s.hide - elapsed);
         $("hide-wait").textContent = isHunter ? "Stay put until the timer hits zero." : "Get out of sight. Hunters can't see you yet.";
         $("map-status").textContent = "";
     } else {
-        const since = elapsed - CONFIG.HIDE_SECONDS;
-        const idx = Math.floor(since / CONFIG.PING_SECONDS);
+        const since = elapsed - s.hide;
+        const idx = Math.floor(since / s.ping);
         if (isHunter && idx > lastPing) {
             lastPing = idx;
             pingSnapshot = players.filter(p => p.role !== "hunter" && !p.caught && p.lat != null);
-            drawPings();
-            if (idx >= 0) toast(pingSnapshot.length ? "Ping! Hider locations updated." : "Ping! No locations yet.");
+            drawPings(); buzz(250);
+            toast(pingSnapshot.length ? "Ping! Hider locations updated." : "Ping! No locations yet.");
         }
         $("clock-label").textContent = isHunter ? "Next ping in" : "Hunters' next ping in";
-        $("clock-time").textContent = fmt(CONFIG.PING_SECONDS - (since % CONFIG.PING_SECONDS));
+        $("clock-time").textContent = fmt(s.ping - (since % s.ping));
         $("hide-wait").textContent = "";
-        $("map-status").textContent = isHunter
-            ? (pingSnapshot.length ? `${pingSnapshot.length} location${pingSnapshot.length > 1 ? "s" : ""} pinged.` : "No locations in this ping.")
-            : "Hunters see your position at each ping.";
+        if (isHunter) {
+            let txt = pingSnapshot.length ? `${pingSnapshot.length} location${pingSnapshot.length > 1 ? "s" : ""} pinged.` : "No locations in this ping.";
+            if (pingSnapshot.length && lastPos) txt += ` Closest is ${fmtDist(Math.min(...pingSnapshot.map(p => dist(lastPos, p))))} away.`;
+            $("map-status").textContent = txt;
+        } else $("map-status").textContent = "Hunters see your position at each ping.";
     }
 
-    /* player list (re-render only when something changed, so buttons stay clickable) */
-    const sig = "G" + game.round + JSON.stringify(players.map(p => [p.id, p.role, p.caught, p.accused]));
+    /* player list (re-render only on change so buttons stay clickable) */
+    const sig = "G" + game.round + JSON.stringify(players.map(p => [p.id, p.role, p.caught, p.accused, p.catchRequest ? p.catchRequest.by : null]));
     if (sig !== lastSig) {
         lastSig = sig;
         $("team-title").textContent = isHunter ? "Players" : mine.role === "spy" ? "Everyone" : "Hiders";
@@ -351,23 +551,27 @@ function render() {
             if (mine.role === "hider" && shown !== "hider") return "";
             let act = "";
             if (isHunter && !p.caught) {
-                if (shown === "hider") act = `<button class="mini" data-act="catch" data-id="${p.id}">Catch</button>`;
-                else if (shown === "hunter" && p.id !== me.id && !mine.accused) act = `<button class="mini danger" data-act="accuse" data-id="${p.id}">Accuse spy</button>`;
+                const rq = p.catchRequest;
+                if (shown === "hider") {
+                    act = rq ? (rq.by === me.id ? `<span class="tag">Waiting…</span><button class="mini" data-act="cancel" data-id="${p.id}" type="button">Cancel</button>` : `<span class="tag">Pending</span>`)
+                        : `<button class="mini" data-act="catch" data-id="${p.id}" type="button">Catch</button>`;
+                } else if (shown === "hunter" && p.id !== me.id && !mine.accused) act = `<button class="mini danger" data-act="accuse" data-id="${p.id}" type="button">Accuse spy</button>`;
             }
             return `<li class="${shown}${p.caught ? " caught" : ""}"><span>${esc(p.name)}</span><span class="actions"><span class="tag">${ROLE_NAMES[shown]}${p.id === me.id ? " · You" : ""}</span>${act}</span></li>`;
         }).join("");
     }
 }
 
-function renderEnd(players, mine) {
-    stopTracking(); showScreen("s-end"); lastSig = "";
+function renderEnd(players) {
+    stopTracking(); releaseAwake(); showScreen("s-end"); lastSig = "";
+    $("req-overlay").classList.add("hidden"); $("bounds-warn").classList.add("hidden");
     const spy = players.find(p => p.role === "spy");
     const hidersLeft = players.some(p => p.role === "hider" && !p.caught);
     let title;
     if (game.endReason === "allCaught") title = "Hunters win";
     else title = spy && !spy.caught ? "The spy wins" : (hidersLeft ? "Hiders win" : "Hunters win");
     $("end-title").textContent = title;
-    $("end-sub").textContent = spy ? `The spy was ${spy.name}${spy.caught ? " and got caught." : " and was never caught."}` : "";
+    $("end-sub").textContent = (game.endReason === "time" ? "Time's up. " : "") + (spy ? `The spy was ${spy.name}${spy.caught ? " and got caught." : " and was never caught."}` : "");
     $("end-list").innerHTML = players.map(p =>
         `<li class="${p.role}${p.caught ? " caught" : ""}"><span>${esc(p.name)}</span><span class="tag">${ROLE_NAMES[p.role] || ""}</span></li>`).join("");
     $("btn-lobby").classList.toggle("hidden", game.host !== me.id);
@@ -386,13 +590,25 @@ $("btn-start").onclick = startGame;
 $("btn-lobby").onclick = resetLobby;
 $("btn-caught").onclick = selfCaught;
 $("btn-end").onclick = endGame;
+$("btn-req-yes").onclick = () => respondRequest(true);
+$("btn-req-no").onclick = () => respondRequest(false);
+$("btn-recenter").onclick = () => { if (map && lastPos) map.flyTo({ center: [lastPos.lng, lastPos.lat], zoom: 17 }); else enableLocation(); };
+document.querySelectorAll(".btn-enable-loc").forEach(b => { b.onclick = enableLocation; });
+["hide", "ping", "duration", "radius"].forEach(k => { $("set-" + k).addEventListener("change", e => changeSetting(k, e.target.value)); });
 $("btn-copy").onclick = () => { navigator.clipboard && navigator.clipboard.writeText(currentCode); $("btn-copy").textContent = "Copied"; setTimeout(() => $("btn-copy").textContent = "Copy code", 1200); };
 $("btn-rules").onclick = () => { $("role-reveal").classList.add("hidden"); $("overlay").classList.remove("hidden"); };
 $("btn-overlay-ok").onclick = () => { if (game && game.round) ackedRounds.add(game.round); $("overlay").classList.add("hidden"); };
+$("btn-chat").onclick = openChat;
+$("btn-chat-close").onclick = closeChat;
+$("btn-chat-send").onclick = sendChat;
+$("chat-input").addEventListener("keydown", e => { if (e.key === "Enter") sendChat(); });
+$("chat-tabs").addEventListener("click", e => { const b = e.target.closest("button[data-ch]"); if (!b) return; chatTab = b.dataset.ch; markRead(chatTab); renderChat(); renderChatBadge(); });
 $("team-list").addEventListener("click", e => {
     const b = e.target.closest("button[data-act]"); if (!b) return;
-    if (b.dataset.act === "catch") catchPlayer(b.dataset.id); else accuse(b.dataset.id);
+    const id = b.dataset.id;
+    if (b.dataset.act === "catch") catchPlayer(id); else if (b.dataset.act === "cancel") cancelRequest(id); else accuse(id);
 });
+$("lobby-list").addEventListener("click", e => { const b = e.target.closest("button[data-act='kick']"); if (b) kick(b.dataset.id); });
 
 setInterval(() => { if (game && currentCode && game.status === "playing") render(); }, 500);
 $("in-name").value = me.name;
