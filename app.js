@@ -1,4 +1,4 @@
-/* ===== Manhunt v4 — Firebase + MapLibre ===== */
+/* ===== Manhunt v5 — Firebase + MapLibre ===== */
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { getDatabase, ref, onValue, get, set, update, remove, runTransaction, serverTimestamp, push, query, limitToLast }
@@ -12,6 +12,17 @@ const CONFIG = {
 };
 const DEFAULTS = { hide: 300, ping: 90, duration: 0, radius: 0, hunters: 0, spy: 1 };   // seconds / meters / counts
 const SETTING_KEYS = ["hide", "ping", "duration", "radius", "hunters", "spy"];
+const PRESETS = {
+    quick: { hide: 180, ping: 60, duration: 900 },
+    standard: { hide: 300, ping: 90, duration: 1800 },
+    marathon: { hide: 600, ping: 120, duration: 0 }
+};
+const CHIPS = {
+    all: ["Good game!", "Rematch?", "Where is everyone?"],
+    hunters: ["On my way", "Spotted one!", "Need backup", "Which way?"],
+    hiders: ["Stay low", "They're close", "Moving now", "Great spot here"]
+};
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -20,11 +31,14 @@ const fmtLen = s => s % 60 === 0 ? (s / 60) + (s === 60 ? " minute" : " minutes"
 const fmtDist = m => m < 1000 ? Math.round(m) + " m" : (m / 1000).toFixed(1) + " km";
 const uid = () => Math.random().toString(36).slice(2, 10);
 const buzz = p => { try { navigator.vibrate && navigator.vibrate(p); } catch (e) { } };
+const initial = name => Array.from(name)[0].toUpperCase();
+const color = name => { let h = 0; for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360; return `hsl(${h} 65% 58%)`; };
+const avatar = name => `<span class="avatar" style="background:${color(name)}">${esc(initial(name))}</span>`;
 const ROLE_NAMES = { hunter: "Hunter", hider: "Hider", spy: "Spy" };
 function roleText(role, s) {
     if (role === "hunter") return "Wait while the hiders hide. When the timer ends you get a ping of their locations. Tag a hider, then tap Catch and they confirm." +
         (s.spy ? " One of your fellow 'hunters' is the spy, and you get one accusation." : "");
-    if (role === "hider") return "Get out of sight before the timer ends. Hunters see your location on the map at every ping.";
+    if (role === "hider") return "Get out of sight before the timer ends. Hunters see your location at every ping, and you get a warning each time.";
     return "You're a hider who looks like a hunter. Blend in with the hunters and avoid being accused. If you're never caught, you win.";
 }
 function showScreen(id) { document.querySelectorAll(".screen").forEach(s => s.classList.toggle("active", s.id === id)); }
@@ -54,7 +68,7 @@ function circle(lat, lng, r) {
     return { type: "Feature", geometry: { type: "Polygon", coordinates: [pts] } };
 }
 
-/* ---------- Sound ---------- */
+/* ---------- Sound + visual effects ---------- */
 let audioCtx = null, soundOn = localStorage.getItem("mh_sound") !== "off";
 function unlockAudio() { try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume(); } catch (e) { } }
 document.addEventListener("pointerdown", unlockAudio, { once: true });
@@ -68,6 +82,29 @@ function beep(freqs = [880], dur = 0.16) {
     } catch (e) { }
 }
 function renderSoundBtn() { $("btn-sound").textContent = "Sound: " + (soundOn ? "on" : "off"); }
+function flashPing() {
+    const f = $("ping-flash"); f.classList.remove("go"); void f.offsetWidth; f.classList.add("go");
+}
+function confetti(colors) {
+    if (reducedMotion) return;
+    const cv = $("confetti"), ctx = cv.getContext("2d");
+    cv.width = innerWidth; cv.height = innerHeight; cv.classList.remove("hidden");
+    const ps = Array.from({ length: 110 }, () => ({
+        x: Math.random() * cv.width, y: -20 - Math.random() * cv.height * 0.5, r: 4 + Math.random() * 5,
+        c: colors[Math.floor(Math.random() * colors.length)], vx: (Math.random() - 0.5) * 2, vy: 2 + Math.random() * 3,
+        rot: Math.random() * 6, vr: (Math.random() - 0.5) * 0.3
+    }));
+    const t0 = performance.now();
+    (function frame(t) {
+        ctx.clearRect(0, 0, cv.width, cv.height);
+        ps.forEach(p => {
+            p.x += p.vx; p.y += p.vy; p.rot += p.vr;
+            ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot); ctx.fillStyle = p.c; ctx.fillRect(-p.r, -p.r / 2, p.r * 2, p.r); ctx.restore();
+        });
+        if (t - t0 < 3800) requestAnimationFrame(frame);
+        else { ctx.clearRect(0, 0, cv.width, cv.height); cv.classList.add("hidden"); }
+    })(t0);
+}
 
 /* ---------- State ---------- */
 const me = { id: null, name: localStorage.getItem("mh_name") || "" };
@@ -77,12 +114,15 @@ let landing = !currentCode && !joinParam;
 let game = null, gameLoaded = false, unwatch = null, serverOffset = 0, ready = false;
 let leaving = false, endingSent = false, lastEventId = null, eventsSeeded = false;
 let lastRound = null, lastSig = "", reqSeen = null, boundsWarned = false;
+let coverRound = null, confettiRound = null, feedHtml = "", radarSig = "";
 const ackedRounds = new Set();
 let db, auth;
 const now = () => Date.now() + serverOffset;
 const gref = () => ref(db, `games/${currentCode}`);
 const plist = g => Object.entries(g.players || {}).map(([id, p]) => ({ id, ...p })).sort((a, b) => (a.joinedAt || 0) - (b.joinedAt || 0));
 const S = () => Object.assign({}, DEFAULTS, game && game.settings);
+/* game event: shows a toast to everyone and is added to the activity feed */
+function evt(text, u = {}) { const id = uid(); u.event = { id, text }; u[`log/${id}`] = { text, at: serverTimestamp() }; return u; }
 
 /* ---------- Boot ---------- */
 async function init() {
@@ -120,6 +160,7 @@ function route() {
     if (!ready) return;
     $("btn-chat").classList.toggle("hidden", !currentCode || !game);
     if (!currentCode && landing) {
+        $("landing-invite").textContent = joinParam ? `You've been invited to game ${joinParam}.` : "";
         $("landing-invite").classList.toggle("hidden", !joinParam);
         showScreen("s-landing"); return;
     }
@@ -205,6 +246,7 @@ async function leave() {
 function exitGame(msg) {
     if (unwatch) unwatch(); unwatch = null;
     stopTracking(); destroyMap(); releaseAwake(); closeAllChat();
+    document.body.removeAttribute("data-role");
     currentCode = null; game = null; gameLoaded = false; lastRound = null; lastSig = ""; landing = true;
     localStorage.removeItem("mh_code");
     if (msg) toast(msg);
@@ -215,21 +257,26 @@ async function changeSetting(key, value) {
     if (!game || game.host !== me.id || game.status !== "lobby") return;
     await update(gref(), { [`settings/${key}`]: Number(value) });
 }
+async function applyPreset(name) {
+    if (!game || game.host !== me.id || game.status !== "lobby") return;
+    const u = {}; Object.entries(PRESETS[name]).forEach(([k, v]) => { u[`settings/${k}`] = v; });
+    await update(gref(), u);
+}
 async function kick(id) {
     if (!game || game.host !== me.id || id === me.id) return;
     if (!confirm(`Remove ${game.players[id].name} from the game?`)) return;
     await update(gref(), { [`players/${id}`]: null });
 }
 
-async function shareInvite() {
-    const url = `${location.origin}${location.pathname}?join=${currentCode}`;
-    const text = `Join my Manhunt game! Code: ${currentCode}`;
+async function shareText(title, text, url) {
     if (navigator.share) {
-        try { await navigator.share({ title: "Manhunt", text, url }); } catch (e) { /* cancelled */ }
+        try { await navigator.share({ title, text, url }); } catch (e) { /* cancelled */ }
     } else {
-        try { await navigator.clipboard.writeText(`${text}\n${url}`); toast("Invite link copied."); } catch (e) { toast(url); }
+        try { await navigator.clipboard.writeText(`${text}\n${url}`); toast("Copied to your clipboard."); } catch (e) { toast(url); }
     }
 }
+const inviteUrl = () => `${location.origin}${location.pathname}?join=${currentCode}`;
+const shareInvite = () => shareText("Manhunt", `Join my Manhunt game! Code: ${currentCode}`, inviteUrl());
 
 async function startGame() {
     if (!game || game.host !== me.id) return;
@@ -247,21 +294,22 @@ async function startGame() {
     ids.forEach((id, i) => {
         const role = useSpy && i === 0 ? "spy" : i < (useSpy ? 1 : 0) + hunterCount ? "hunter" : "hider";
         u[`players/${id}/role`] = role;
-        u[`players/${id}/caught`] = false; u[`players/${id}/caughtAt`] = null; u[`players/${id}/accused`] = false; u[`players/${id}/catchRequest`] = null;
+        u[`players/${id}/caught`] = false; u[`players/${id}/caughtAt`] = null; u[`players/${id}/caughtBy`] = null;
+        u[`players/${id}/accused`] = false; u[`players/${id}/catchRequest`] = null;
         u[`players/${id}/lat`] = null; u[`players/${id}/lng`] = null; u[`players/${id}/ts`] = null;
     });
     u.area = s.radius > 0 ? { lat: lastPos.lat, lng: lastPos.lng, r: s.radius } : null;
-    u["chat/hunters"] = null; u["chat/hiders"] = null;
+    u["chat/hunters"] = null; u["chat/hiders"] = null; u.log = null;
     u.status = "playing"; u.startedAt = serverTimestamp(); u.round = (game.round || 0) + 1;
     u.endReason = null; u.event = null;
     await update(gref(), u);
 }
 async function resetLobby() {
     if (!game || game.host !== me.id) return;
-    const u = { status: "lobby", startedAt: null, endReason: null, event: null, area: null };
+    const u = { status: "lobby", startedAt: null, endReason: null, event: null, log: null, area: null };
     Object.keys(game.players).forEach(id => {
-        u[`players/${id}/role`] = null; u[`players/${id}/caught`] = false; u[`players/${id}/caughtAt`] = null; u[`players/${id}/accused`] = false;
-        u[`players/${id}/catchRequest`] = null; u[`players/${id}/lat`] = null; u[`players/${id}/lng`] = null;
+        u[`players/${id}/role`] = null; u[`players/${id}/caught`] = false; u[`players/${id}/caughtAt`] = null; u[`players/${id}/caughtBy`] = null;
+        u[`players/${id}/accused`] = false; u[`players/${id}/catchRequest`] = null; u[`players/${id}/lat`] = null; u[`players/${id}/lng`] = null;
     });
     await update(gref(), u);
 }
@@ -270,7 +318,7 @@ async function endGame() { if (confirm("End the game for everyone?")) await upda
 /* ---- catching: the hider confirms; accusations resolve automatically ---- */
 async function selfCaught() {
     if (!confirm("Tell everyone you were caught?")) return;
-    await update(gref(), { [`players/${me.id}/caught`]: true, [`players/${me.id}/caughtAt`]: serverTimestamp(), event: { id: uid(), text: `${me.name} says they were caught.` } });
+    await update(gref(), evt(`${me.name} says they were caught.`, { [`players/${me.id}/caught`]: true, [`players/${me.id}/caughtAt`]: serverTimestamp() }));
 }
 async function catchPlayer(id) {
     const p = game.players[id], mine = game.players[me.id];
@@ -285,20 +333,18 @@ async function accuse(id) {
     if (!confirm(`Accuse ${p.name} of being the spy? You only get one accusation.`)) return;
     const u = { [`players/${me.id}/accused`]: true };
     if (p.role === "spy") {
-        u[`players/${id}/caught`] = true; u[`players/${id}/caughtAt`] = serverTimestamp();
-        u.event = { id: uid(), text: `${mine.name} exposed the spy: ${p.name}. They're out!` };
-    } else u.event = { id: uid(), text: `${mine.name} made a wrong accusation.` };
-    await update(gref(), u);
+        u[`players/${id}/caught`] = true; u[`players/${id}/caughtAt`] = serverTimestamp(); u[`players/${id}/caughtBy`] = me.id;
+        await update(gref(), evt(`${mine.name} exposed the spy: ${p.name}. They're out!`, u));
+    } else await update(gref(), evt(`${mine.name} made a wrong accusation.`, u));
 }
 async function respondRequest(accept) {
     const mine = game.players[me.id], req = mine && mine.catchRequest;
     if (!req) return;
     const u = { [`players/${me.id}/catchRequest`]: null };
     if (accept) {
-        u[`players/${me.id}/caught`] = true; u[`players/${me.id}/caughtAt`] = serverTimestamp();
-        u.event = { id: uid(), text: `${mine.name} was caught.` };
-    } else u.event = { id: uid(), text: `${mine.name} says they weren't caught.` };
-    await update(gref(), u);
+        u[`players/${me.id}/caught`] = true; u[`players/${me.id}/caughtAt`] = serverTimestamp(); u[`players/${me.id}/caughtBy`] = req.by;
+        await update(gref(), evt(`${mine.name} was caught by ${req.byName}.`, u));
+    } else await update(gref(), evt(`${mine.name} says they weren't caught.`, u));
 }
 
 /* ---------- Location ---------- */
@@ -367,7 +413,7 @@ async function keepAwake() {
 function releaseAwake() { try { if (wakeLock) wakeLock.release(); } catch (e) { } wakeLock = null; }
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && game && game.status === "playing") keepAwake(); });
 
-/* ---------- Map ---------- */
+/* ---------- Map + radar ---------- */
 let map = null, myMarker = null, pingMarkers = [], lastPing = -1, pingSnapshot = [], pingHist = {}, lastPingPos = {};
 function ensureMap() {
     if (map) return;
@@ -394,18 +440,18 @@ function drawPings() {
     if (!map) return;
     pingSnapshot.forEach(p => {   /* faded dots show where each hider was at earlier pings */
         (pingHist[p.id] || []).forEach((pt, i) => {
-            const el = document.createElement("div"); el.className = "dot trail"; el.style.opacity = String(0.25 + 0.15 * i);
+            const el = document.createElement("div"); el.className = "dot trail"; el.style.background = color(p.name); el.style.opacity = String(0.25 + 0.15 * i);
             pingMarkers.push(new maplibregl.Marker({ element: el }).setLngLat([pt.lng, pt.lat]).addTo(map));
         });
     });
     pingSnapshot.forEach(p => {
-        const el = document.createElement("div"); el.className = "dot ping"; el.textContent = p.name[0].toUpperCase(); el.title = p.name;
+        const el = document.createElement("div"); el.className = "dot ping"; el.style.background = color(p.name); el.textContent = initial(p.name); el.title = p.name;
         pingMarkers.push(new maplibregl.Marker({ element: el }).setLngLat([p.lng, p.lat]).addTo(map));
     });
 }
 function recordPing(snapshot) {
     snapshot.forEach(p => {
-        if (lastPingPos[p.id]) { pingHist[p.id] = (pingHist[p.id] || []).concat([lastPingPos[p.id]]).slice(-3); }
+        if (lastPingPos[p.id]) pingHist[p.id] = (pingHist[p.id] || []).concat([lastPingPos[p.id]]).slice(-3);
         lastPingPos[p.id] = { lat: p.lat, lng: p.lng };
     });
 }
@@ -422,6 +468,28 @@ function drawArea() {
         }
     };
     if (map.isStyleLoaded()) go(); else map.once("load", go);
+}
+if (reducedMotion) { const sw = $("radar-sweep"); if (sw) sw.remove(); }
+function updateRadar(show) {
+    $("radar-wrap").classList.toggle("hidden", !show);
+    if (!show) return;
+    const sig = (lastPos ? lastPos.lat.toFixed(5) + lastPos.lng.toFixed(5) : "") + "|" + pingSnapshot.map(p => p.id + p.lat + p.lng).join();
+    if (sig === radarSig) return;
+    radarSig = sig;
+    if (!lastPos || !pingSnapshot.length) {
+        $("radar-dots").innerHTML = "";
+        $("radar-scale").textContent = lastPos ? "Hiders show up here after each ping." : "Turn on location to use the radar.";
+        return;
+    }
+    const ds = pingSnapshot.map(p => ({ p, d: dist(lastPos, p), b: bearing(lastPos, p) }));
+    const far = Math.max(...ds.map(x => x.d));
+    const range = [50, 100, 200, 300, 500, 1000, 2000, 5000, 20000].find(r => r >= far * 1.1) || far * 1.1;
+    $("radar-dots").innerHTML = ds.map(x => {
+        const r = Math.min(x.d / range, 1) * 99, a = x.b * Math.PI / 180;
+        const cx = (r * Math.sin(a)).toFixed(1), cy = (-r * Math.cos(a)).toFixed(1);
+        return `<g><circle cx="${cx}" cy="${cy}" r="7.5" fill="${color(x.p.name)}" stroke="#fff" stroke-width="1.5"/><text x="${cx}" y="${(+cy + 2.8).toFixed(1)}" text-anchor="middle" font-size="8" font-weight="700" fill="#101c26">${esc(initial(x.p.name))}</text></g>`;
+    }).join("");
+    $("radar-scale").textContent = `Each ring is ${fmtDist(range / 3)}. North is up.`;
 }
 
 /* ---------- Chat ---------- */
@@ -471,18 +539,20 @@ function renderChat() {
         `<button class="mini tab${ch === chatTab ? " active" : ""}" data-ch="${ch}" type="button">${CHAT_NAMES[ch]}${ch !== chatTab && unread(ch) ? '<span class="dot-n"></span>' : ""}</button>`).join("");
     const msgs = chatData[chatTab] || [];
     $("chat-log").innerHTML = msgs.length
-        ? msgs.map(m => `<div class="msg${m.uid === me.id ? " mine" : ""}"><span class="who">${esc(m.name)}</span>${esc(m.text)}</div>`).join("")
+        ? msgs.map(m => `<div class="msg${m.uid === me.id ? " mine" : ""}"><span class="who">${avatar(m.name)}${esc(m.name)}</span>${esc(m.text)}</div>`).join("")
         : `<div class="empty-chat">No messages yet.</div>`;
     $("chat-log").scrollTop = $("chat-log").scrollHeight;
+    $("chat-chips").innerHTML = (CHIPS[chatTab] || []).map(t => `<button class="mini chip" data-chip="${esc(t)}" type="button">${esc(t)}</button>`).join("");
 }
 function openChat() { chatOpen = true; markRead(chatTab); $("chat").classList.remove("hidden"); renderChat(); renderChatBadge(); }
 function closeChat() { chatOpen = false; $("chat").classList.add("hidden"); renderChatBadge(); }
-function sendChat() {
-    const text = $("chat-input").value.trim();
+function sendText(text) {
+    text = text.trim();
     if (!text || !currentCode || Date.now() - lastSent < 700) return;
-    lastSent = Date.now(); $("chat-input").value = "";
+    lastSent = Date.now();
     push(ref(db, `games/${currentCode}/chat/${chatTab}`), { uid: me.id, name: me.name, text: text.slice(0, 200), at: serverTimestamp() });
 }
+function sendChat() { const t = $("chat-input").value; $("chat-input").value = ""; sendText(t); }
 
 /* ---------- Rendering ---------- */
 function shownRole(p, viewer) {
@@ -490,6 +560,23 @@ function shownRole(p, viewer) {
     if (viewer.role === "spy") return p.role;
     if (p.role === "spy") return viewer.role === "hunter" ? "hunter" : "hider";
     return p.role;
+}
+function winnerOf(players) {
+    const spy = players.find(p => p.role === "spy");
+    if (game.endReason === "allCaught") return "hunters";
+    if (spy && !spy.caught) return "spy";
+    return players.some(p => p.role === "hider" && !p.caught) ? "hiders" : "hunters";
+}
+const WIN_TITLES = { hunters: "Hunters win", hiders: "Hiders win", spy: "The spy wins" };
+function setPhase(pct, pinging) {
+    const bar = $("phase-bar"); bar.classList.toggle("pinging", pinging);
+    bar.firstElementChild.style.width = Math.max(0, Math.min(100, pct)) + "%";
+}
+function renderFeed() {
+    const entries = Object.values(game.log || {}).sort((a, b) => (a.at || 0) - (b.at || 0)).slice(-6).reverse();
+    const html = entries.map(e => `<li><span class="tag">${fmt(((e.at || game.startedAt) - game.startedAt) / 1000)}</span> ${esc(e.text)}</li>`).join("");
+    if (html !== feedHtml) { feedHtml = html; $("feed").innerHTML = html; }
+    $("feed-title").classList.toggle("hidden", !entries.length);
 }
 
 function render() {
@@ -515,6 +602,7 @@ function render() {
 
     if (game.status === "lobby") {
         destroyMap(); lastRound = null; endingSent = false; releaseAwake();
+        document.body.removeAttribute("data-role");
         $("req-overlay").classList.add("hidden"); $("bounds-warn").classList.add("hidden");
         startTracking();
         showScreen("s-lobby");
@@ -525,13 +613,14 @@ function render() {
         if (sig !== lastSig) {
             lastSig = sig;
             $("lobby-list").innerHTML = players.map(p =>
-                `<li><span>${esc(p.name)}</span><span class="actions"><span class="tag">${[p.id === game.host ? "Host" : "", p.id === me.id ? "You" : "", p.loc ? "Location on" : "Location off"].filter(Boolean).join(" · ")}</span>${isHost && p.id !== me.id ? `<button class="mini danger" data-act="kick" data-id="${p.id}" type="button">Remove</button>` : ""}</span></li>`).join("");
+                `<li><span class="who">${avatar(p.name)}${esc(p.name)}</span><span class="actions"><span class="tag">${[p.id === game.host ? "Host" : "", p.id === me.id ? "You" : "", p.loc ? "Location on" : "Location off"].filter(Boolean).join(" · ")}</span>${isHost && p.id !== me.id ? `<button class="mini danger" data-act="kick" data-id="${p.id}" type="button">Remove</button>` : ""}</span></li>`).join("");
         }
         SETTING_KEYS.forEach(k => {
             const el = $("set-" + k);
             if (document.activeElement !== el) el.value = String(s[k]);
             el.disabled = !isHost;
         });
+        $("presets").classList.toggle("hidden", !isHost);
         $("settings-hint").textContent = isHost ? (s.radius > 0 ? "The play area is centered on your location when you start." : "") : "Only the host can change settings.";
         $("btn-start").classList.toggle("hidden", !isHost);
         $("btn-start").disabled = players.length < CONFIG.MIN_PLAYERS;
@@ -546,12 +635,17 @@ function render() {
     /* ---- playing ---- */
     showScreen("s-game");
     const isHunter = mine.role === "hunter";
+    document.body.dataset.role = mine.role;
     if (lastRound !== game.round) {
         lastRound = game.round; lastPing = -1; pingSnapshot = []; pingHist = {}; lastPingPos = {};
-        endingSent = false; lastSig = ""; reqSeen = null; boundsWarned = false;
+        endingSent = false; lastSig = ""; reqSeen = null; boundsWarned = false; radarSig = ""; feedHtml = "";
         destroyMap(); ensureMap(); drawArea(); startTracking(); keepAwake(); pushLocation(); renderSoundBtn();
     }
     if (!ackedRounds.has(game.round)) {
+        if (coverRound !== game.round) {   /* hide the role until the player taps, so nobody can peek */
+            coverRound = game.round;
+            $("role-cover").classList.remove("hidden"); $("role-reveal-inner").classList.add("hidden");
+        }
         $("role-reveal").classList.remove("hidden");
         $("reveal-role").textContent = ROLE_NAMES[mine.role];
         $("reveal-role").className = "reveal-role " + mine.role;
@@ -561,8 +655,8 @@ function render() {
     $("role-chip").textContent = ROLE_NAMES[mine.role];
     $("role-chip").className = "role-chip " + mine.role;
     $("btn-end").classList.toggle("hidden", game.host !== me.id);
-    $("btn-caught").classList.toggle("hidden", isHunter);
-    $("btn-caught").disabled = !!mine.caught;
+    $("btn-caught").classList.toggle("hidden", isHunter || !!mine.caught);
+    $("out-banner").classList.toggle("hidden", !mine.caught);
     checkBounds();
 
     /* a hunter asked this hider to confirm a catch */
@@ -584,23 +678,33 @@ function render() {
     $("time-left").textContent = s.duration > 0 ? `Game ends in ${fmt(s.duration - elapsed)}` : "";
 
     /* clock + pings */
+    let showRadar = false;
     if (elapsed < s.hide) {
         $("clock-label").textContent = isHunter ? "Hiders are hiding" : "Time to hide";
         $("clock-time").textContent = fmt(s.hide - elapsed);
         $("hide-wait").textContent = isHunter ? "Stay put until the timer hits zero." : "Get out of sight. Hunters can't see you yet.";
         $("map-status").textContent = "";
+        setPhase(elapsed / s.hide * 100, false);
     } else {
         const since = elapsed - s.hide;
         const idx = Math.floor(since / s.ping);
-        if (isHunter && idx > lastPing) {
+        if (idx > lastPing) {
             lastPing = idx;
-            pingSnapshot = players.filter(p => p.role !== "hunter" && !p.caught && p.lat != null);
-            recordPing(pingSnapshot); drawPings(); buzz(250); beep([880, 1100]);
-            toast(pingSnapshot.length ? "Ping! Hider locations updated." : "Ping! No locations yet.");
+            if (isHunter) {
+                pingSnapshot = players.filter(p => p.role !== "hunter" && !p.caught && p.lat != null);
+                recordPing(pingSnapshot); drawPings(); radarSig = "";
+                toast(pingSnapshot.length ? "Ping! Hider locations updated." : "Ping! No locations yet.");
+                flashPing(); buzz(250); beep([880, 1100]);
+            } else if (!mine.caught) {
+                toast("Hunters just got a ping of your location. Move!");
+                flashPing(); buzz(250); beep([880, 1100]);
+            }
         }
         $("clock-label").textContent = isHunter ? "Next ping in" : "Hunters' next ping in";
         $("clock-time").textContent = fmt(s.ping - (since % s.ping));
         $("hide-wait").textContent = "";
+        setPhase((since % s.ping) / s.ping * 100, true);
+        showRadar = isHunter;
         if (isHunter) {
             let txt = pingSnapshot.length ? `${pingSnapshot.length} location${pingSnapshot.length > 1 ? "s" : ""} pinged.` : "No locations in this ping.";
             if (pingSnapshot.length && lastPos) {
@@ -610,6 +714,8 @@ function render() {
             $("map-status").textContent = txt;
         } else $("map-status").textContent = "Hunters see your position at each ping.";
     }
+    updateRadar(showRadar);
+    renderFeed();
 
     /* player list (re-render only on change so buttons stay clickable) */
     const sig = "G" + game.round + s.spy + JSON.stringify(players.map(p => [p.id, p.role, p.caught, p.accused, p.catchRequest ? p.catchRequest.by : null]));
@@ -627,28 +733,53 @@ function render() {
                         : `<button class="mini" data-act="catch" data-id="${p.id}" type="button">Catch</button>`;
                 } else if (shown === "hunter" && s.spy && p.id !== me.id && !mine.accused) act = `<button class="mini danger" data-act="accuse" data-id="${p.id}" type="button">Accuse spy</button>`;
             }
-            return `<li class="${shown}${p.caught ? " caught" : ""}"><span>${esc(p.name)}</span><span class="actions"><span class="tag">${ROLE_NAMES[shown]}${p.id === me.id ? " · You" : ""}</span>${act}</span></li>`;
+            return `<li class="${shown}${p.caught ? " caught" : ""}"><span class="who">${avatar(p.name)}${esc(p.name)}</span><span class="actions"><span class="tag">${ROLE_NAMES[shown]}${p.id === me.id ? " · You" : ""}</span>${act}</span></li>`;
         }).join("");
     }
 }
 
+function awardRows(players) {
+    const rows = [];
+    const counts = {};
+    players.forEach(p => { if (p.caughtBy) counts[p.caughtBy] = (counts[p.caughtBy] || 0) + 1; });
+    const top = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
+    if (top && game.players[top[0]]) rows.push(["Top hunter", `${game.players[top[0]].name} · ${top[1]} catch${top[1] > 1 ? "es" : ""}`]);
+    const runners = players.filter(p => p.role !== "hunter");
+    const alive = runners.filter(p => !p.caught);
+    if (alive.length) rows.push(["Never caught", alive.map(p => p.name).join(", ")]);
+    const caught = runners.filter(p => p.caught && p.caughtAt && game.startedAt).sort((a, b) => a.caughtAt - b.caughtAt);
+    const t = p => fmt((p.caughtAt - game.startedAt) / 1000);
+    if (caught.length) {
+        rows.push(["First caught", `${caught[0].name} · ${t(caught[0])}`]);
+        if (!alive.length && caught.length > 1) rows.push(["Last one standing", `${caught[caught.length - 1].name} · ${t(caught[caught.length - 1])}`]);
+    }
+    return rows;
+}
+
 function renderEnd(players) {
     stopTracking(); releaseAwake(); showScreen("s-end"); lastSig = "";
+    document.body.removeAttribute("data-role");
     $("req-overlay").classList.add("hidden"); $("bounds-warn").classList.add("hidden");
     const spy = players.find(p => p.role === "spy");
-    const hidersLeft = players.some(p => p.role === "hider" && !p.caught);
-    let title;
-    if (game.endReason === "allCaught") title = "Hunters win";
-    else if (spy && !spy.caught) title = "The spy wins";
-    else title = hidersLeft ? "Hiders win" : "Hunters win";
-    $("end-title").textContent = title;
+    const win = winnerOf(players);
+    $("end-title").textContent = WIN_TITLES[win];
+    $("end-title").className = "end-title win-" + win;
     $("end-sub").textContent = (game.endReason === "time" ? "Time's up. " : "") + (spy ? `The spy was ${spy.name}${spy.caught ? " and got caught." : " and was never caught."}` : "");
+    $("end-awards").innerHTML = awardRows(players).map(([k, v]) => `<li><span>${esc(k)}</span><span class="tag">${esc(v)}</span></li>`).join("") || `<li><span class="tag">No highlights this time.</span></li>`;
     $("end-list").innerHTML = players.map(p => {
         let status = "";
         if (p.role !== "hunter") status = p.caught ? ` · caught at ${p.caughtAt && game.startedAt ? fmt((p.caughtAt - game.startedAt) / 1000) : "?"}` : " · survived";
-        return `<li class="${p.role}${p.caught ? " caught" : ""}"><span>${esc(p.name)}</span><span class="tag">${ROLE_NAMES[p.role] || ""}${status}</span></li>`;
+        return `<li class="${p.role}${p.caught ? " caught" : ""}"><span class="who">${avatar(p.name)}${esc(p.name)}</span><span class="tag">${ROLE_NAMES[p.role] || ""}${status}</span></li>`;
     }).join("");
     $("btn-lobby").classList.toggle("hidden", game.host !== me.id);
+    if (confettiRound !== game.round) {
+        confettiRound = game.round;
+        confetti({ hunters: ["#ff6b57", "#f2b134", "#e8eef2"], hiders: ["#4fd18b", "#f2b134", "#e8eef2"], spy: ["#b794ff", "#f2b134", "#e8eef2"] }[win]);
+    }
+}
+function shareResult() {
+    const players = plist(game);
+    shareText("Manhunt", `Manhunt: ${WIN_TITLES[winnerOf(players)]}! ${players.length} players, game ${currentCode}. Play with us:`, `${location.origin}${location.pathname}`);
 }
 
 /* ---------- Wire up ---------- */
@@ -667,19 +798,23 @@ $("btn-lobby").onclick = resetLobby;
 $("btn-caught").onclick = selfCaught;
 $("btn-end").onclick = endGame;
 $("btn-share").onclick = shareInvite;
+$("btn-share-result").onclick = shareResult;
 $("btn-req-yes").onclick = () => respondRequest(true);
 $("btn-req-no").onclick = () => respondRequest(false);
 $("btn-sound").onclick = () => { soundOn = !soundOn; localStorage.setItem("mh_sound", soundOn ? "on" : "off"); renderSoundBtn(); if (soundOn) beep([880]); };
 $("btn-recenter").onclick = () => { if (map && lastPos) map.flyTo({ center: [lastPos.lng, lastPos.lat], zoom: 17 }); else enableLocation(); };
 document.querySelectorAll(".btn-enable-loc").forEach(b => { b.onclick = enableLocation; });
 SETTING_KEYS.forEach(k => { $("set-" + k).addEventListener("change", e => changeSetting(k, e.target.value)); });
+$("presets").addEventListener("click", e => { const b = e.target.closest("button[data-preset]"); if (b) applyPreset(b.dataset.preset); });
 $("btn-copy").onclick = () => { navigator.clipboard && navigator.clipboard.writeText(currentCode); $("btn-copy").textContent = "Copied"; setTimeout(() => $("btn-copy").textContent = "Copy code", 1200); };
 $("btn-rules").onclick = () => { $("role-reveal").classList.add("hidden"); $("overlay").classList.remove("hidden"); };
-$("btn-overlay-ok").onclick = () => { if (game && game.round) ackedRounds.add(game.round); $("overlay").classList.add("hidden"); };
+$("role-cover").onclick = () => { $("role-cover").classList.add("hidden"); $("role-reveal-inner").classList.remove("hidden"); };
+$("btn-overlay-ok").onclick = () => { if (game && game.round && !$("role-reveal").classList.contains("hidden")) ackedRounds.add(game.round); $("overlay").classList.add("hidden"); };
 $("btn-chat").onclick = openChat;
 $("btn-chat-close").onclick = closeChat;
 $("btn-chat-send").onclick = sendChat;
 $("chat-input").addEventListener("keydown", e => { if (e.key === "Enter") sendChat(); });
+$("chat-chips").addEventListener("click", e => { const b = e.target.closest("button[data-chip]"); if (b) sendText(b.dataset.chip); });
 $("chat-tabs").addEventListener("click", e => { const b = e.target.closest("button[data-ch]"); if (!b) return; chatTab = b.dataset.ch; markRead(chatTab); renderChat(); renderChatBadge(); });
 $("team-list").addEventListener("click", e => {
     const b = e.target.closest("button[data-act]"); if (!b) return;
@@ -687,6 +822,12 @@ $("team-list").addEventListener("click", e => {
     if (b.dataset.act === "catch") catchPlayer(id); else if (b.dataset.act === "cancel") cancelRequest(id); else accuse(id);
 });
 $("lobby-list").addEventListener("click", e => { const b = e.target.closest("button[data-act='kick']"); if (b) kick(b.dataset.id); });
+
+/* install as an app */
+let installEvt = null;
+window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); installEvt = e; $("btn-install").classList.remove("hidden"); });
+$("btn-install").onclick = async () => { if (!installEvt) return; installEvt.prompt(); await installEvt.userChoice; installEvt = null; $("btn-install").classList.add("hidden"); };
+if (/iphone|ipad/i.test(navigator.userAgent) && !navigator.standalone) $("ios-hint").classList.remove("hidden");
 
 setInterval(() => { if (game && currentCode && game.status === "playing") render(); }, 500);
 $("in-name").value = me.name;

@@ -46,7 +46,7 @@
 
         <!-- 0. Home page -->
         <section id="s-landing" class="screen landing">
-            <img src="logo.svg" alt="" class="hero-logo" width="96" height="96">
+            <div class="hero-art"><img src="logo.svg" alt="" class="hero-logo" width="96" height="96"></div>
             <h2 class="hero-title">Manhunt</h2>
             <p class="hero-sub">Hide and seek in the real world, with live pings on a map. Make a game, share the code,
                 start running.</p>
@@ -60,6 +60,8 @@
                 <li class="spy"><span><b>The spy</b><br><span class="tag">A hider dressed as a hunter. Blend in, and
                             nobody wins until you're found.</span></span></li>
             </ul>
+            <button id="btn-install" class="link-btn hidden" type="button">Install the app</button>
+            <p id="ios-hint" class="sub small hidden">On iPhone: tap the Share button, then "Add to Home Screen".</p>
             <p class="sub small">Up to 20 players. Play where it's safe: stay off roads and private property, and stay
                 in public places.</p>
         </section>
@@ -105,6 +107,11 @@
             <ul id="lobby-list" class="player-list"></ul>
 
             <h3>Game settings</h3>
+            <div id="presets" class="chips">
+                <button class="mini chip" data-preset="quick" type="button">Quick game</button>
+                <button class="mini chip" data-preset="standard" type="button">Standard</button>
+                <button class="mini chip" data-preset="marathon" type="button">Marathon</button>
+            </div>
             <div class="settings">
                 <label>Hiding time
                     <select id="set-hide">
@@ -171,7 +178,9 @@
                     <div class="clock-time" id="clock-time"></div>
                 </div>
             </div>
+            <div id="phase-bar" class="phase"><i></i></div>
             <div id="hide-wait" class="notice"></div>
+            <div id="out-banner" class="notice hidden">You're out. You can still chat and follow the action below.</div>
             <div class="notice loc-bar hidden">
                 <span class="loc-msg"></span>
                 <button class="mini btn-enable-loc" type="button">Enable location</button>
@@ -184,25 +193,60 @@
             <div id="map-fallback" class="notice hidden"></div>
             <p id="map-status" class="sub"></p>
             <p id="time-left" class="sub"></p>
-            <button id="btn-sound" class="link-btn" type="button">Sound: on</button>
+
+            <div id="radar-wrap" class="radar-wrap hidden">
+                <svg id="radar" class="radar" viewBox="-110 -110 220 220" role="img"
+                    aria-label="Radar of pinged hiders">
+                    <defs>
+                        <linearGradient id="sweepGrad" x1="0" y1="0" x2="1" y2="0">
+                            <stop offset="0" stop-color="#f2b134" stop-opacity="0" />
+                            <stop offset="1" stop-color="#f2b134" stop-opacity=".4" />
+                        </linearGradient>
+                    </defs>
+                    <circle class="ring" r="99" />
+                    <circle class="ring" r="66" />
+                    <circle class="ring" r="33" />
+                    <line class="axis" x1="0" y1="-99" x2="0" y2="99" />
+                    <line class="axis" x1="-99" y1="0" x2="99" y2="0" />
+                    <text class="north" x="0" y="-102" text-anchor="middle">N</text>
+                    <g id="radar-sweep">
+                        <path d="M0 0 L0 -99 A99 99 0 0 1 49.5 -85.7 Z" fill="url(#sweepGrad)" />
+                        <animateTransform attributeName="transform" type="rotate" from="0 0 0" to="360 0 0" dur="4s"
+                            repeatCount="indefinite" />
+                    </g>
+                    <g id="radar-dots"></g>
+                    <circle class="you" r="4" />
+                </svg>
+                <p id="radar-scale" class="sub small"></p>
+            </div>
+
             <h3 id="team-title">Players</h3>
             <ul id="team-list" class="player-list"></ul>
+            <h3 id="feed-title" class="hidden">Activity</h3>
+            <ul id="feed" class="feed"></ul>
             <div class="row">
                 <button id="btn-caught" type="button">I got caught</button>
                 <button id="btn-end" type="button">End game</button>
             </div>
+            <button id="btn-sound" class="link-btn" type="button">Sound: on</button>
         </section>
 
         <!-- 5. Results -->
         <section id="s-end" class="screen">
-            <h2 id="end-title"></h2>
+            <h2 id="end-title" class="end-title"></h2>
             <p class="sub" id="end-sub"></p>
+            <h3>Highlights</h3>
+            <ul id="end-awards" class="player-list"></ul>
+            <h3>Everyone</h3>
             <ul id="end-list" class="player-list"></ul>
-            <button id="btn-lobby" class="primary" type="button">Back to lobby</button>
+            <button id="btn-share-result" class="primary" type="button">Share results</button>
+            <button id="btn-lobby" type="button">Back to lobby</button>
             <button id="btn-again" type="button">Leave game</button>
         </section>
     </main>
 
+    <canvas id="confetti" class="confetti hidden"></canvas>
+    <div id="ping-flash" class="ping-flash"></div>
     <button id="btn-chat" class="chat-fab hidden" type="button">Chat <span id="chat-badge"
             class="badge hidden"></span></button>
     <div id="toast" class="toast hidden"></div>
@@ -225,6 +269,7 @@
                 <button id="btn-chat-close" class="mini" type="button">Close</button>
             </div>
             <div id="chat-log" class="chat-log"></div>
+            <div id="chat-chips" class="chips"></div>
             <div class="row">
                 <input id="chat-input" type="text" maxlength="200" placeholder="Message" autocomplete="off">
                 <button id="btn-chat-send" class="primary" type="button">Send</button>
@@ -236,16 +281,20 @@
     <div id="overlay" class="overlay hidden">
         <div class="sheet">
             <div id="role-reveal" class="hidden">
-                <p class="sub">Your role</p>
-                <div id="reveal-role" class="reveal-role"></div>
-                <p id="reveal-text" class="reveal-text"></p>
+                <button id="role-cover" class="cover" type="button">Tap to reveal your role<span>Make sure nobody is
+                        looking</span></button>
+                <div id="role-reveal-inner" class="hidden">
+                    <p class="sub">Your role</p>
+                    <div id="reveal-role" class="reveal-role"></div>
+                    <p id="reveal-text" class="reveal-text"></p>
+                </div>
             </div>
             <h3>How it works</h3>
             <ol class="rules">
                 <li>Up to 20 players join one game with a code. Roles are random: hunters, hiders and a spy.</li>
                 <li>Hiders get <b id="rule-hide">5 minutes</b> to hide. Hunters wait.</li>
                 <li>Then hunters get a ping of the hiders' locations on the map every <b id="rule-ping">90 seconds</b>.
-                </li>
+                    Hiders get a warning each time.</li>
                 <li>When a hunter tags a hider, they tap <b>Catch</b>. The hider then has to <b>confirm</b> they were
                     caught.</li>
                 <li id="rule-spy">The spy is a hider who pretends to be a hunter. Each hunter gets <b>one
