@@ -5,6 +5,14 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Manhunt</title>
+    <meta name="description"
+        content="Real-life hide and seek with live location pings. Make a game, share the code, and hunt your friends.">
+    <meta name="theme-color" content="#101c26">
+    <meta property="og:title" content="Manhunt">
+    <meta property="og:description" content="Real-life hide and seek with live location pings.">
+    <link rel="icon" href="logo.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="apple-touch-icon.png">
+    <link rel="manifest" href="manifest.json">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link
@@ -17,7 +25,10 @@
 <body>
 
     <header class="topbar">
-        <h1 class="logo">Manhunt</h1>
+        <a id="logo-link" class="brand" href="#" aria-label="Manhunt home">
+            <img src="logo.svg" alt="" width="34" height="34">
+            <span class="logo">Manhunt</span>
+        </a>
         <button id="btn-rules" class="link-btn" type="button">How to play</button>
     </header>
 
@@ -33,6 +44,26 @@
             <p class="sub">Connecting…</p>
         </section>
 
+        <!-- 0. Home page -->
+        <section id="s-landing" class="screen landing">
+            <img src="logo.svg" alt="" class="hero-logo" width="96" height="96">
+            <h2 class="hero-title">Manhunt</h2>
+            <p class="hero-sub">Hide and seek in the real world, with live pings on a map. Make a game, share the code,
+                start running.</p>
+            <button id="btn-play" class="primary" type="button">Play</button>
+            <p id="landing-invite" class="sub hidden"></p>
+            <ul class="player-list role-list">
+                <li class="hunter"><span><b>Hunters</b><br><span class="tag">Get a ping of every hider's location on a
+                            timer. Track them down and tag them.</span></span></li>
+                <li class="hider"><span><b>Hiders</b><br><span class="tag">Vanish before the head start ends. Stay
+                            hidden while the pings keep coming.</span></span></li>
+                <li class="spy"><span><b>The spy</b><br><span class="tag">A hider dressed as a hunter. Blend in, and
+                            nobody wins until you're found.</span></span></li>
+            </ul>
+            <p class="sub small">Up to 20 players. Play where it's safe: stay off roads and private property, and stay
+                in public places.</p>
+        </section>
+
         <!-- 1. Username -->
         <section id="s-name" class="screen">
             <h2>Pick a username</h2>
@@ -45,6 +76,7 @@
         <!-- 2. Create or join -->
         <section id="s-home" class="screen">
             <h2>Hi, <span id="hello-name"></span></h2>
+            <p id="invite-hint" class="sub hidden"></p>
             <button id="btn-create" class="primary" type="button">Create a game</button>
             <div class="divider"><span>or join with a code</span></div>
             <div class="row">
@@ -59,7 +91,10 @@
         <section id="s-lobby" class="screen">
             <p class="sub">Game code</p>
             <div class="code-big" id="lobby-code"></div>
-            <button id="btn-copy" class="link-btn" type="button">Copy code</button>
+            <div class="row">
+                <button id="btn-share" class="primary" type="button">Invite friends</button>
+                <button id="btn-copy" type="button">Copy code</button>
+            </div>
 
             <div class="notice loc-bar hidden">
                 <span class="loc-msg"></span>
@@ -102,6 +137,22 @@
                         <option value="1000">1 km</option>
                     </select>
                 </label>
+                <label>Hunters
+                    <select id="set-hunters">
+                        <option value="0">Automatic</option>
+                        <option value="1">1</option>
+                        <option value="2">2</option>
+                        <option value="3">3</option>
+                        <option value="4">4</option>
+                        <option value="5">5</option>
+                    </select>
+                </label>
+                <label>Spy
+                    <select id="set-spy">
+                        <option value="1">On</option>
+                        <option value="0">Off</option>
+                    </select>
+                </label>
             </div>
             <p id="settings-hint" class="sub"></p>
 
@@ -133,6 +184,7 @@
             <div id="map-fallback" class="notice hidden"></div>
             <p id="map-status" class="sub"></p>
             <p id="time-left" class="sub"></p>
+            <button id="btn-sound" class="link-btn" type="button">Sound: on</button>
             <h3 id="team-title">Players</h3>
             <ul id="team-list" class="player-list"></ul>
             <div class="row">
@@ -155,10 +207,10 @@
             class="badge hidden"></span></button>
     <div id="toast" class="toast hidden"></div>
 
-    <!-- Catch / accusation confirmation (shown to the player being caught) -->
+    <!-- Catch confirmation (shown to the hider being caught) -->
     <div id="req-overlay" class="overlay hidden">
         <div class="sheet">
-            <h3 id="req-title">Were you caught?</h3>
+            <h3>Were you caught?</h3>
             <p id="req-text" class="reveal-text"></p>
             <button id="btn-req-yes" class="primary" type="button">Yes, I was caught</button>
             <button id="btn-req-no" type="button">No, I wasn't</button>
@@ -190,16 +242,18 @@
             </div>
             <h3>How it works</h3>
             <ol class="rules">
-                <li>Up to 20 players join one game with a code. Roles are random: hunters, hiders and one spy.</li>
+                <li>Up to 20 players join one game with a code. Roles are random: hunters, hiders and a spy.</li>
                 <li>Hiders get <b id="rule-hide">5 minutes</b> to hide. Hunters wait.</li>
                 <li>Then hunters get a ping of the hiders' locations on the map every <b id="rule-ping">90 seconds</b>.
                 </li>
                 <li>When a hunter tags a hider, they tap <b>Catch</b>. The hider then has to <b>confirm</b> they were
                     caught.</li>
-                <li>The spy is a hider who pretends to be a hunter. Each hunter gets <b>one accusation</b>, and the spy
-                    has to confirm it. If the spy is never caught, the spy wins.</li>
-                <li>Hunters win when every hider and the spy are caught.</li>
+                <li id="rule-spy">The spy is a hider who pretends to be a hunter. Each hunter gets <b>one
+                        accusation</b>. A right guess puts the spy out right away. If the spy is never caught, the spy
+                    wins.</li>
+                <li>Hunters win when every hider is caught.</li>
                 <li>Use the Chat button to talk to everyone or just your team.</li>
+                <li>Stay safe: stay off roads and private property, and don't play alone in the dark.</li>
             </ol>
             <button id="btn-overlay-ok" class="primary" type="button">Got it</button>
         </div>

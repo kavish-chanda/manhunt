@@ -1,4 +1,4 @@
-/* ===== Manhunt v3 — Firebase + MapLibre ===== */
+/* ===== Manhunt v4 — Firebase + MapLibre ===== */
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { getDatabase, ref, onValue, get, set, update, remove, runTransaction, serverTimestamp, push, query, limitToLast }
@@ -10,7 +10,8 @@ const CONFIG = {
     MIN_PLAYERS: 3,            // set to 1 while testing alone
     MAP_STYLE: "https://tiles.openfreemap.org/styles/liberty"
 };
-const DEFAULTS = { hide: 300, ping: 90, duration: 0, radius: 0 };   // seconds / meters
+const DEFAULTS = { hide: 300, ping: 90, duration: 0, radius: 0, hunters: 0, spy: 1 };   // seconds / meters / counts
+const SETTING_KEYS = ["hide", "ping", "duration", "radius", "hunters", "spy"];
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -20,11 +21,12 @@ const fmtDist = m => m < 1000 ? Math.round(m) + " m" : (m / 1000).toFixed(1) + "
 const uid = () => Math.random().toString(36).slice(2, 10);
 const buzz = p => { try { navigator.vibrate && navigator.vibrate(p); } catch (e) { } };
 const ROLE_NAMES = { hunter: "Hunter", hider: "Hider", spy: "Spy" };
-const ROLE_TEXT = {
-    hunter: "Wait while the hiders hide. When the timer ends you get a ping of their locations. Tag a hider, then tap Catch and they confirm. One of your fellow 'hunters' is the spy, and you get one accusation.",
-    hider: "Get out of sight before the timer ends. Hunters see your location on the map at every ping.",
-    spy: "You're a hider who looks like a hunter. Blend in with the hunters and avoid being accused. If you're never caught, you win."
-};
+function roleText(role, s) {
+    if (role === "hunter") return "Wait while the hiders hide. When the timer ends you get a ping of their locations. Tag a hider, then tap Catch and they confirm." +
+        (s.spy ? " One of your fellow 'hunters' is the spy, and you get one accusation." : "");
+    if (role === "hider") return "Get out of sight before the timer ends. Hunters see your location on the map at every ping.";
+    return "You're a hider who looks like a hunter. Blend in with the hunters and avoid being accused. If you're never caught, you win.";
+}
 function showScreen(id) { document.querySelectorAll(".screen").forEach(s => s.classList.toggle("active", s.id === id)); }
 function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1));[a[i], a[j]] = [a[j], a[i]]; } return a; }
 let toastTimer;
@@ -34,6 +36,13 @@ function dist(a, b) {
     const h = Math.sin(dLa / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLo / 2) ** 2;
     return 2 * R * Math.asin(Math.sqrt(h));
 }
+function bearing(a, b) {
+    const rad = x => x * Math.PI / 180;
+    const y = Math.sin(rad(b.lng - a.lng)) * Math.cos(rad(b.lat));
+    const x = Math.cos(rad(a.lat)) * Math.sin(rad(b.lat)) - Math.sin(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.cos(rad(b.lng - a.lng));
+    return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+}
+const compass = d => ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(d / 45) % 8];
 function circle(lat, lng, r) {
     const pts = [], d = r / 6371000, la = lat * Math.PI / 180, lo = lng * Math.PI / 180;
     for (let i = 0; i <= 64; i++) {
@@ -45,9 +54,26 @@ function circle(lat, lng, r) {
     return { type: "Feature", geometry: { type: "Polygon", coordinates: [pts] } };
 }
 
+/* ---------- Sound ---------- */
+let audioCtx = null, soundOn = localStorage.getItem("mh_sound") !== "off";
+function unlockAudio() { try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume(); } catch (e) { } }
+document.addEventListener("pointerdown", unlockAudio, { once: true });
+function beep(freqs = [880], dur = 0.16) {
+    if (!soundOn || !audioCtx) return;
+    try {
+        freqs.forEach((f, i) => {
+            const o = audioCtx.createOscillator(), g = audioCtx.createGain(), t = audioCtx.currentTime + i * (dur + 0.05);
+            o.frequency.value = f; g.gain.value = 0.15; o.connect(g); g.connect(audioCtx.destination); o.start(t); o.stop(t + dur);
+        });
+    } catch (e) { }
+}
+function renderSoundBtn() { $("btn-sound").textContent = "Sound: " + (soundOn ? "on" : "off"); }
+
 /* ---------- State ---------- */
 const me = { id: null, name: localStorage.getItem("mh_name") || "" };
 let currentCode = localStorage.getItem("mh_code") || null;
+const joinParam = (new URLSearchParams(location.search).get("join") || "").toUpperCase().slice(0, 5);
+let landing = !currentCode && !joinParam;
 let game = null, gameLoaded = false, unwatch = null, serverOffset = 0, ready = false;
 let leaving = false, endingSent = false, lastEventId = null, eventsSeeded = false;
 let lastRound = null, lastSig = "", reqSeen = null, boundsWarned = false;
@@ -93,8 +119,18 @@ function watch(code) {
 function route() {
     if (!ready) return;
     $("btn-chat").classList.toggle("hidden", !currentCode || !game);
+    if (!currentCode && landing) {
+        $("landing-invite").classList.toggle("hidden", !joinParam);
+        showScreen("s-landing"); return;
+    }
     if (!me.name) { showScreen("s-name"); return; }
-    if (!currentCode) { $("hello-name").textContent = me.name; showScreen("s-home"); return; }
+    if (!currentCode) {
+        $("hello-name").textContent = me.name;
+        if (joinParam && !$("in-code").value) $("in-code").value = joinParam;
+        $("invite-hint").textContent = joinParam ? `You've been invited to game ${joinParam}. Tap Join to jump in.` : "";
+        $("invite-hint").classList.toggle("hidden", !joinParam);
+        showScreen("s-home"); return;
+    }
     render();
 }
 
@@ -104,8 +140,12 @@ function setName() {
     if (v.length < 2) { $("err-name").textContent = "Usernames need at least 2 characters."; return; }
     me.name = v; localStorage.setItem("mh_name", v); $("err-name").textContent = ""; route();
 }
-const newPlayer = () => ({ name: me.name, joinedAt: Date.now(), caught: false, loc: lastPos ? true : false });
-function enter(code) { currentCode = code; localStorage.setItem("mh_code", code); leaving = false; watch(code); route(); startTracking(); }
+const newPlayer = () => ({ name: me.name, joinedAt: Date.now(), caught: false, loc: !!lastPos });
+function enter(code) {
+    currentCode = code; localStorage.setItem("mh_code", code); leaving = false; landing = false;
+    if (location.search) history.replaceState(null, "", location.pathname);
+    watch(code); route(); startTracking();
+}
 
 async function createGame() {
     const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -165,7 +205,7 @@ async function leave() {
 function exitGame(msg) {
     if (unwatch) unwatch(); unwatch = null;
     stopTracking(); destroyMap(); releaseAwake(); closeAllChat();
-    currentCode = null; game = null; gameLoaded = false; lastRound = null; lastSig = "";
+    currentCode = null; game = null; gameLoaded = false; lastRound = null; lastSig = ""; landing = true;
     localStorage.removeItem("mh_code");
     if (msg) toast(msg);
     route();
@@ -181,6 +221,16 @@ async function kick(id) {
     await update(gref(), { [`players/${id}`]: null });
 }
 
+async function shareInvite() {
+    const url = `${location.origin}${location.pathname}?join=${currentCode}`;
+    const text = `Join my Manhunt game! Code: ${currentCode}`;
+    if (navigator.share) {
+        try { await navigator.share({ title: "Manhunt", text, url }); } catch (e) { /* cancelled */ }
+    } else {
+        try { await navigator.clipboard.writeText(`${text}\n${url}`); toast("Invite link copied."); } catch (e) { toast(url); }
+    }
+}
+
 async function startGame() {
     if (!game || game.host !== me.id) return;
     const players = plist(game), s = S();
@@ -189,12 +239,15 @@ async function startGame() {
     const noLoc = players.filter(p => !p.loc);
     if (noLoc.length && !confirm(`${noLoc.map(p => p.name).join(", ")} ${noLoc.length > 1 ? "haven't" : "hasn't"} turned on location yet. Start anyway?`)) return;
     $("err-lobby").textContent = "";
-    const ids = shuffle(players.map(p => p.id));
-    const hunterCount = Math.max(1, Math.floor(ids.length / 4));
+    const ids = shuffle(players.map(p => p.id)), n = ids.length;
+    const useSpy = s.spy === 1;
+    let hunterCount = s.hunters > 0 ? s.hunters : Math.max(1, Math.floor(n / 4));
+    hunterCount = Math.max(1, Math.min(hunterCount, n - (useSpy ? 1 : 0) - 1));
     const u = {};
     ids.forEach((id, i) => {
-        u[`players/${id}/role`] = i === 0 ? "spy" : i <= hunterCount ? "hunter" : "hider";
-        u[`players/${id}/caught`] = false; u[`players/${id}/accused`] = false; u[`players/${id}/catchRequest`] = null;
+        const role = useSpy && i === 0 ? "spy" : i < (useSpy ? 1 : 0) + hunterCount ? "hunter" : "hider";
+        u[`players/${id}/role`] = role;
+        u[`players/${id}/caught`] = false; u[`players/${id}/caughtAt`] = null; u[`players/${id}/accused`] = false; u[`players/${id}/catchRequest`] = null;
         u[`players/${id}/lat`] = null; u[`players/${id}/lng`] = null; u[`players/${id}/ts`] = null;
     });
     u.area = s.radius > 0 ? { lat: lastPos.lat, lng: lastPos.lng, r: s.radius } : null;
@@ -207,34 +260,34 @@ async function resetLobby() {
     if (!game || game.host !== me.id) return;
     const u = { status: "lobby", startedAt: null, endReason: null, event: null, area: null };
     Object.keys(game.players).forEach(id => {
-        u[`players/${id}/role`] = null; u[`players/${id}/caught`] = false; u[`players/${id}/accused`] = false;
+        u[`players/${id}/role`] = null; u[`players/${id}/caught`] = false; u[`players/${id}/caughtAt`] = null; u[`players/${id}/accused`] = false;
         u[`players/${id}/catchRequest`] = null; u[`players/${id}/lat`] = null; u[`players/${id}/lng`] = null;
     });
     await update(gref(), u);
 }
 async function endGame() { if (confirm("End the game for everyone?")) await update(gref(), { status: "ended", endReason: "host" }); }
 
-/* ---- catching: the hider always has to confirm ---- */
+/* ---- catching: the hider confirms; accusations resolve automatically ---- */
 async function selfCaught() {
     if (!confirm("Tell everyone you were caught?")) return;
-    await update(gref(), { [`players/${me.id}/caught`]: true, event: { id: uid(), text: `${me.name} says they were caught.` } });
+    await update(gref(), { [`players/${me.id}/caught`]: true, [`players/${me.id}/caughtAt`]: serverTimestamp(), event: { id: uid(), text: `${me.name} says they were caught.` } });
 }
 async function catchPlayer(id) {
     const p = game.players[id], mine = game.players[me.id];
     if (!p || p.caught || p.catchRequest) return;
-    await update(gref(), { [`players/${id}/catchRequest`]: { by: me.id, byName: mine.name, type: "catch", at: Date.now() } });
+    await update(gref(), { [`players/${id}/catchRequest`]: { by: me.id, byName: mine.name, at: Date.now() } });
     toast(`Asked ${p.name} to confirm.`);
 }
 async function cancelRequest(id) { await update(gref(), { [`players/${id}/catchRequest`]: null }); }
 async function accuse(id) {
     const p = game.players[id], mine = game.players[me.id];
-    if (!p || mine.accused) return;
+    if (!p || p.caught || mine.accused) return;
     if (!confirm(`Accuse ${p.name} of being the spy? You only get one accusation.`)) return;
     const u = { [`players/${me.id}/accused`]: true };
     if (p.role === "spy") {
-        u[`players/${id}/catchRequest`] = { by: me.id, byName: mine.name, type: "accuse", at: Date.now() };
-        toast("Accusation sent. Waiting for a response.");
-    } else u.event = { id: uid(), text: "A hunter made a wrong accusation." };
+        u[`players/${id}/caught`] = true; u[`players/${id}/caughtAt`] = serverTimestamp();
+        u.event = { id: uid(), text: `${mine.name} exposed the spy: ${p.name}. They're out!` };
+    } else u.event = { id: uid(), text: `${mine.name} made a wrong accusation.` };
     await update(gref(), u);
 }
 async function respondRequest(accept) {
@@ -242,9 +295,9 @@ async function respondRequest(accept) {
     if (!req) return;
     const u = { [`players/${me.id}/catchRequest`]: null };
     if (accept) {
-        u[`players/${me.id}/caught`] = true;
-        u.event = { id: uid(), text: req.type === "accuse" ? `The spy was ${mine.name}. They're out!` : `${mine.name} was caught.` };
-    } else u.event = { id: uid(), text: req.type === "accuse" ? "The accusation was denied." : `${mine.name} says they weren't caught.` };
+        u[`players/${me.id}/caught`] = true; u[`players/${me.id}/caughtAt`] = serverTimestamp();
+        u.event = { id: uid(), text: `${mine.name} was caught.` };
+    } else u.event = { id: uid(), text: `${mine.name} says they weren't caught.` };
     await update(gref(), u);
 }
 
@@ -295,7 +348,7 @@ function checkBounds() {
     if (!a || !lastPos) { $("bounds-warn").classList.add("hidden"); return; }
     const out = dist(lastPos, a) > a.r;
     $("bounds-warn").classList.toggle("hidden", !out);
-    if (out && !boundsWarned) { boundsWarned = true; toast("You left the play area."); buzz(300); }
+    if (out && !boundsWarned) { boundsWarned = true; toast("You left the play area."); buzz(300); beep([440, 330]); }
     if (!out) boundsWarned = false;
 }
 function pushLocation() {
@@ -315,7 +368,7 @@ function releaseAwake() { try { if (wakeLock) wakeLock.release(); } catch (e) { 
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && game && game.status === "playing") keepAwake(); });
 
 /* ---------- Map ---------- */
-let map = null, myMarker = null, pingMarkers = [], lastPing = -1, pingSnapshot = [];
+let map = null, myMarker = null, pingMarkers = [], lastPing = -1, pingSnapshot = [], pingHist = {}, lastPingPos = {};
 function ensureMap() {
     if (map) return;
     try {
@@ -339,9 +392,21 @@ function placeMe() {
 function drawPings() {
     pingMarkers.forEach(m => m.remove()); pingMarkers = [];
     if (!map) return;
+    pingSnapshot.forEach(p => {   /* faded dots show where each hider was at earlier pings */
+        (pingHist[p.id] || []).forEach((pt, i) => {
+            const el = document.createElement("div"); el.className = "dot trail"; el.style.opacity = String(0.25 + 0.15 * i);
+            pingMarkers.push(new maplibregl.Marker({ element: el }).setLngLat([pt.lng, pt.lat]).addTo(map));
+        });
+    });
     pingSnapshot.forEach(p => {
         const el = document.createElement("div"); el.className = "dot ping"; el.textContent = p.name[0].toUpperCase(); el.title = p.name;
         pingMarkers.push(new maplibregl.Marker({ element: el }).setLngLat([p.lng, p.lat]).addTo(map));
+    });
+}
+function recordPing(snapshot) {
+    snapshot.forEach(p => {
+        if (lastPingPos[p.id]) { pingHist[p.id] = (pingHist[p.id] || []).concat([lastPingPos[p.id]]).slice(-3); }
+        lastPingPos[p.id] = { lat: p.lat, lng: p.lng };
     });
 }
 function drawArea() {
@@ -379,8 +444,10 @@ function syncChat(mine) {
         const q = query(ref(db, `games/${currentCode}/chat/${ch}`), limitToLast(50));
         chatSubs[ch] = onValue(q, snap => {
             const arr = []; snap.forEach(c => { arr.push(c.val()); });
+            const before = (chatData[ch] || []).length;
             chatData[ch] = arr;
             if (lastRead[ch] === undefined) lastRead[ch] = arr.length ? Math.max(...arr.map(m => m.at || 0)) : 0;
+            else if (arr.length > before && arr[arr.length - 1].uid !== me.id && !(chatOpen && ch === chatTab)) beep([660], 0.1);
             if (chatOpen && ch === chatTab) markRead(ch);
             renderChat(); renderChatBadge();
         });
@@ -444,6 +511,7 @@ function render() {
 
     /* rules text follows the host's settings */
     $("rule-hide").textContent = fmtLen(s.hide); $("rule-ping").textContent = fmtLen(s.ping);
+    $("rule-spy").classList.toggle("hidden", !s.spy);
 
     if (game.status === "lobby") {
         destroyMap(); lastRound = null; endingSent = false; releaseAwake();
@@ -459,7 +527,7 @@ function render() {
             $("lobby-list").innerHTML = players.map(p =>
                 `<li><span>${esc(p.name)}</span><span class="actions"><span class="tag">${[p.id === game.host ? "Host" : "", p.id === me.id ? "You" : "", p.loc ? "Location on" : "Location off"].filter(Boolean).join(" · ")}</span>${isHost && p.id !== me.id ? `<button class="mini danger" data-act="kick" data-id="${p.id}" type="button">Remove</button>` : ""}</span></li>`).join("");
         }
-        ["hide", "ping", "duration", "radius"].forEach(k => {
+        SETTING_KEYS.forEach(k => {
             const el = $("set-" + k);
             if (document.activeElement !== el) el.value = String(s[k]);
             el.disabled = !isHost;
@@ -479,14 +547,15 @@ function render() {
     showScreen("s-game");
     const isHunter = mine.role === "hunter";
     if (lastRound !== game.round) {
-        lastRound = game.round; lastPing = -1; pingSnapshot = []; endingSent = false; lastSig = ""; reqSeen = null; boundsWarned = false;
-        destroyMap(); ensureMap(); drawArea(); startTracking(); keepAwake(); pushLocation();
+        lastRound = game.round; lastPing = -1; pingSnapshot = []; pingHist = {}; lastPingPos = {};
+        endingSent = false; lastSig = ""; reqSeen = null; boundsWarned = false;
+        destroyMap(); ensureMap(); drawArea(); startTracking(); keepAwake(); pushLocation(); renderSoundBtn();
     }
     if (!ackedRounds.has(game.round)) {
         $("role-reveal").classList.remove("hidden");
         $("reveal-role").textContent = ROLE_NAMES[mine.role];
         $("reveal-role").className = "reveal-role " + mine.role;
-        $("reveal-text").textContent = ROLE_TEXT[mine.role];
+        $("reveal-text").textContent = roleText(mine.role, s);
         $("overlay").classList.remove("hidden");
     }
     $("role-chip").textContent = ROLE_NAMES[mine.role];
@@ -496,14 +565,12 @@ function render() {
     $("btn-caught").disabled = !!mine.caught;
     checkBounds();
 
-    /* a hunter asked this player to confirm a catch */
+    /* a hunter asked this hider to confirm a catch */
     const req = mine.catchRequest && !mine.caught ? mine.catchRequest : null;
     $("req-overlay").classList.toggle("hidden", !req);
     if (req) {
-        $("req-text").textContent = req.type === "accuse"
-            ? `${req.byName} is accusing you of being the spy. Were you caught?`
-            : `${req.byName} says they caught you. Were you caught?`;
-        if (reqSeen !== req.at) { reqSeen = req.at; buzz([200, 100, 200]); }
+        $("req-text").textContent = `${req.byName} says they caught you. Were you caught?`;
+        if (reqSeen !== req.at) { reqSeen = req.at; buzz([200, 100, 200]); beep([660, 880]); }
     }
 
     const elapsed = (now() - game.startedAt) / 1000;
@@ -528,7 +595,7 @@ function render() {
         if (isHunter && idx > lastPing) {
             lastPing = idx;
             pingSnapshot = players.filter(p => p.role !== "hunter" && !p.caught && p.lat != null);
-            drawPings(); buzz(250);
+            recordPing(pingSnapshot); drawPings(); buzz(250); beep([880, 1100]);
             toast(pingSnapshot.length ? "Ping! Hider locations updated." : "Ping! No locations yet.");
         }
         $("clock-label").textContent = isHunter ? "Next ping in" : "Hunters' next ping in";
@@ -536,13 +603,16 @@ function render() {
         $("hide-wait").textContent = "";
         if (isHunter) {
             let txt = pingSnapshot.length ? `${pingSnapshot.length} location${pingSnapshot.length > 1 ? "s" : ""} pinged.` : "No locations in this ping.";
-            if (pingSnapshot.length && lastPos) txt += ` Closest is ${fmtDist(Math.min(...pingSnapshot.map(p => dist(lastPos, p))))} away.`;
+            if (pingSnapshot.length && lastPos) {
+                const near = pingSnapshot.map(p => ({ p, d: dist(lastPos, p) })).sort((a, b) => a.d - b.d)[0];
+                txt += ` Closest: ${near.p.name}, ${fmtDist(near.d)} ${compass(bearing(lastPos, near.p))}.`;
+            }
             $("map-status").textContent = txt;
         } else $("map-status").textContent = "Hunters see your position at each ping.";
     }
 
     /* player list (re-render only on change so buttons stay clickable) */
-    const sig = "G" + game.round + JSON.stringify(players.map(p => [p.id, p.role, p.caught, p.accused, p.catchRequest ? p.catchRequest.by : null]));
+    const sig = "G" + game.round + s.spy + JSON.stringify(players.map(p => [p.id, p.role, p.caught, p.accused, p.catchRequest ? p.catchRequest.by : null]));
     if (sig !== lastSig) {
         lastSig = sig;
         $("team-title").textContent = isHunter ? "Players" : mine.role === "spy" ? "Everyone" : "Hiders";
@@ -555,7 +625,7 @@ function render() {
                 if (shown === "hider") {
                     act = rq ? (rq.by === me.id ? `<span class="tag">Waiting…</span><button class="mini" data-act="cancel" data-id="${p.id}" type="button">Cancel</button>` : `<span class="tag">Pending</span>`)
                         : `<button class="mini" data-act="catch" data-id="${p.id}" type="button">Catch</button>`;
-                } else if (shown === "hunter" && p.id !== me.id && !mine.accused) act = `<button class="mini danger" data-act="accuse" data-id="${p.id}" type="button">Accuse spy</button>`;
+                } else if (shown === "hunter" && s.spy && p.id !== me.id && !mine.accused) act = `<button class="mini danger" data-act="accuse" data-id="${p.id}" type="button">Accuse spy</button>`;
             }
             return `<li class="${shown}${p.caught ? " caught" : ""}"><span>${esc(p.name)}</span><span class="actions"><span class="tag">${ROLE_NAMES[shown]}${p.id === me.id ? " · You" : ""}</span>${act}</span></li>`;
         }).join("");
@@ -569,15 +639,21 @@ function renderEnd(players) {
     const hidersLeft = players.some(p => p.role === "hider" && !p.caught);
     let title;
     if (game.endReason === "allCaught") title = "Hunters win";
-    else title = spy && !spy.caught ? "The spy wins" : (hidersLeft ? "Hiders win" : "Hunters win");
+    else if (spy && !spy.caught) title = "The spy wins";
+    else title = hidersLeft ? "Hiders win" : "Hunters win";
     $("end-title").textContent = title;
     $("end-sub").textContent = (game.endReason === "time" ? "Time's up. " : "") + (spy ? `The spy was ${spy.name}${spy.caught ? " and got caught." : " and was never caught."}` : "");
-    $("end-list").innerHTML = players.map(p =>
-        `<li class="${p.role}${p.caught ? " caught" : ""}"><span>${esc(p.name)}</span><span class="tag">${ROLE_NAMES[p.role] || ""}</span></li>`).join("");
+    $("end-list").innerHTML = players.map(p => {
+        let status = "";
+        if (p.role !== "hunter") status = p.caught ? ` · caught at ${p.caughtAt && game.startedAt ? fmt((p.caughtAt - game.startedAt) / 1000) : "?"}` : " · survived";
+        return `<li class="${p.role}${p.caught ? " caught" : ""}"><span>${esc(p.name)}</span><span class="tag">${ROLE_NAMES[p.role] || ""}${status}</span></li>`;
+    }).join("");
     $("btn-lobby").classList.toggle("hidden", game.host !== me.id);
 }
 
 /* ---------- Wire up ---------- */
+$("btn-play").onclick = () => { landing = false; route(); };
+$("logo-link").onclick = e => { e.preventDefault(); if (!currentCode) { landing = true; route(); } };
 $("btn-name").onclick = setName;
 $("in-name").addEventListener("keydown", e => { if (e.key === "Enter") setName(); });
 $("btn-create").onclick = createGame;
@@ -590,11 +666,13 @@ $("btn-start").onclick = startGame;
 $("btn-lobby").onclick = resetLobby;
 $("btn-caught").onclick = selfCaught;
 $("btn-end").onclick = endGame;
+$("btn-share").onclick = shareInvite;
 $("btn-req-yes").onclick = () => respondRequest(true);
 $("btn-req-no").onclick = () => respondRequest(false);
+$("btn-sound").onclick = () => { soundOn = !soundOn; localStorage.setItem("mh_sound", soundOn ? "on" : "off"); renderSoundBtn(); if (soundOn) beep([880]); };
 $("btn-recenter").onclick = () => { if (map && lastPos) map.flyTo({ center: [lastPos.lng, lastPos.lat], zoom: 17 }); else enableLocation(); };
 document.querySelectorAll(".btn-enable-loc").forEach(b => { b.onclick = enableLocation; });
-["hide", "ping", "duration", "radius"].forEach(k => { $("set-" + k).addEventListener("change", e => changeSetting(k, e.target.value)); });
+SETTING_KEYS.forEach(k => { $("set-" + k).addEventListener("change", e => changeSetting(k, e.target.value)); });
 $("btn-copy").onclick = () => { navigator.clipboard && navigator.clipboard.writeText(currentCode); $("btn-copy").textContent = "Copied"; setTimeout(() => $("btn-copy").textContent = "Copy code", 1200); };
 $("btn-rules").onclick = () => { $("role-reveal").classList.add("hidden"); $("overlay").classList.remove("hidden"); };
 $("btn-overlay-ok").onclick = () => { if (game && game.round) ackedRounds.add(game.round); $("overlay").classList.add("hidden"); };
@@ -612,4 +690,5 @@ $("lobby-list").addEventListener("click", e => { const b = e.target.closest("but
 
 setInterval(() => { if (game && currentCode && game.status === "playing") render(); }, 500);
 $("in-name").value = me.name;
+renderSoundBtn();
 init();
