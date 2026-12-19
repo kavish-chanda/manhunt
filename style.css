@@ -930,3 +930,420 @@ body[data-role="spy"] {
     pointer-events: none;
     z-index: 40
 }
+
+/* ---- v6 additions ---- */
+.top-actions {
+    display: flex;
+    gap: 14px
+}
+
+.row.wrap {
+    flex-wrap: wrap
+}
+
+.hidden {
+    display: none !important
+}
+
+.player-list li.player {
+    border-color: var(--amber)
+}
+
+.player-list li.target {
+    border-color: var(--hunter);
+    background: #2a2530
+}
+
+.player-list li.bomb {
+    border-color: var(--hunter);
+    background: #33232a
+}
+
+.avatar.emoji {
+    background: var(--bg);
+    font-size: 1rem
+}
+
+.dot.ping {
+    overflow: hidden
+}
+
+.dot.mission {
+    width: 22px;
+    height: 22px;
+    background: var(--amber);
+    border-radius: 6px;
+    transform: rotate(45deg)
+}
+
+.mode-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 8px
+}
+
+.mode-card {
+    display: block;
+    text-align: left;
+    padding: 12px 14px;
+    background: var(--bg2);
+    border: 1.5px solid var(--line);
+    border-radius: 10px;
+    font-weight: 400
+}
+
+.mode-card b {
+    display: block;
+    font-family: "Bricolage Grotesque", sans-serif;
+    font-size: 1.05rem
+}
+
+.mode-card span {
+    color: var(--muted);
+    font-size: .85rem
+}
+
+.mode-card.active {
+    border-color: var(--amber);
+    background: #2b3326
+}
+
+.mode-card:disabled {
+    opacity: 1;
+    cursor: default
+}
+
+.danger-btn {
+    border-color: var(--hunter);
+    color: var(--hunter)
+}
+
+.sos-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px
+}
+
+.sos-list li {
+    background: #3a1f26;
+    border: 1.5px solid var(--hunter);
+    border-radius: 8px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px
+}
+
+.sos-list a {
+    color: var(--text)
+}
+
+.map-btn.right {
+    left: auto;
+    right: 10px;
+    bottom: 10px
+}
+
+.mission {
+    color: var(--amber)
+}
+
+.reacts {
+    display: flex;
+    gap: 4px;
+    flex-wrap: wrap;
+    margin-top: 4px
+}
+
+.react {
+    padding: 2px 8px;
+    font-size: .8rem;
+    border-radius: 999px;
+    font-weight: 400
+}
+
+.react.on {
+    border-color: var(--amber)
+}
+
+.react.add {
+    color: var(--muted)
+}
+
+.feed li {
+    display: flex;
+    flex-direction: column
+}
+
+.emoji-grid {
+    display: grid;
+    grid-template-columns: repeat(8, 1fr);
+    gap: 6px
+}
+
+.emoji-btn {
+    padding: 6px 0;
+    font-size: 1.3rem;
+    font-weight: 400
+}
+
+.emoji-btn.on {
+    border-color: var(--amber);
+    background: #2b3326
+}
+
+.qr-sheet {
+    align-items: center;
+    text-align: center
+}
+
+.qr-img {
+    background: #fff;
+    border-radius: 10px;
+    padding: 4px
+}
+
+.small-code {
+    font-size: 2rem
+}
+
+.stun .sheet {
+    border-color: var(--hunter)
+}
+
+#pause-overlay,
+#stun-overlay {
+    z-index: 22
+}
+
+#profile,
+#qr {
+    z-index: 18
+}
+
+#replay-map {
+    width: 100%;
+    height: 50vh;
+    min-height: 280px;
+    border-radius: 12px;
+    border: 1.5px solid var(--line)
+}
+
+.dot.replay {
+    width: 20px;
+    height: 20px;
+    font: 800 .65rem "Bricolage Grotesque", sans-serif;
+    color: #101c26;
+    display: flex;
+    align-items: center;
+    justify-content: center
+}
+
+body[data-role="player"] {
+    --rc: var(--amber)
+}
+
+.end-title.win-amber {
+    color: var(--amber)
+}
+
+.score-pts {
+    color: var(--amber);
+    font-weight: 600
+}
+
+.role-chip.player {
+    color: var(--amber);
+    border-color: var(--amber)
+}
+
+.role-chip.bomb,
+.reveal-role.bomb {
+    color: var(--hunter);
+    border-color: var(--hunter)
+}
+
+.reveal-role.player {
+    color: var(--amber)
+}
+
+/* ---- v7 additions ---- */
+.notice.twist {
+    border-style: solid;
+    border-color: var(--amber);
+    color: var(--amber)
+}
+
+.drop {
+    color: var(--amber)
+}
+
+.pin-bar {
+    background: var(--bg2);
+    border: 1.5px solid var(--line);
+    border-radius: 10px;
+    padding: 8px
+}
+
+.pin {
+    background: #101c26;
+    color: var(--text);
+    border: 2px solid var(--amber);
+    border-radius: 8px;
+    padding: 3px 8px;
+    font: 600 .75rem "Instrument Sans", sans-serif;
+    white-space: nowrap;
+    transform: translateY(-14px)
+}
+
+.pin.hunters,
+.pin.red {
+    border-color: var(--hunter)
+}
+
+.pin.hiders {
+    border-color: var(--hider)
+}
+
+.pin.blue {
+    border-color: #4aa3ff
+}
+
+.dot.drop {
+    width: 26px;
+    height: 26px;
+    background: var(--amber);
+    border-radius: 6px;
+    color: #101c26;
+    font: 800 .8rem "Bricolage Grotesque", sans-serif;
+    display: flex;
+    align-items: center;
+    justify-content: center
+}
+
+.dot.live {
+    width: 16px;
+    height: 16px;
+    border-width: 2px
+}
+
+.dot.flag {
+    width: 24px;
+    height: 24px;
+    border-radius: 4px;
+    font: 800 .8rem "Bricolage Grotesque", sans-serif;
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: center
+}
+
+.dot.flag.red {
+    background: var(--hunter)
+}
+
+.dot.flag.blue {
+    background: #4aa3ff
+}
+
+#spec-map {
+    width: 100%;
+    height: 55vh;
+    min-height: 300px;
+    border-radius: 12px;
+    border: 1.5px solid var(--line)
+}
+
+.replay-map {
+    width: 100%;
+    height: 40vh;
+    min-height: 240px;
+    border-radius: 12px;
+    border: 1.5px solid var(--line)
+}
+
+.stealth {
+    position: fixed;
+    inset: 0;
+    background: #000;
+    z-index: 50;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 18px;
+    color: #5a1d1d;
+    text-align: center;
+    padding: 20px
+}
+
+#stealth-time {
+    font: 800 4rem "Bricolage Grotesque", sans-serif;
+    font-variant-numeric: tabular-nums
+}
+
+#stealth-alert {
+    font-size: 1.4rem;
+    color: #8a2a2a;
+    min-height: 1.6em
+}
+
+.stealth-hint {
+    font-size: .85rem;
+    color: #2d1010;
+    position: absolute;
+    bottom: 24px
+}
+
+body.stealth-on #toast,
+body.stealth-on .ping-flash {
+    display: none !important
+}
+
+body.stealth-on .overlay {
+    z-index: 60
+}
+
+.player-list li.badge-locked {
+    opacity: .4
+}
+
+.end-title.win-blue {
+    color: #4aa3ff
+}
+
+.role-chip.red,
+.reveal-role.red {
+    color: var(--hunter);
+    border-color: var(--hunter)
+}
+
+.role-chip.blue,
+.reveal-role.blue {
+    color: #4aa3ff;
+    border-color: #4aa3ff
+}
+
+body[data-role="red"] {
+    --rc: var(--hunter)
+}
+
+body[data-role="blue"] {
+    --rc: #4aa3ff
+}
+
+.player-list li.red {
+    border-color: var(--hunter)
+}
+
+.player-list li.blue {
+    border-color: #4aa3ff
+}
+
+.vote-card.active {
+    border-color: var(--amber);
+    background: #2b3326
+}

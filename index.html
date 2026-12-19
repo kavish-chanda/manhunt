@@ -6,10 +6,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Manhunt</title>
     <meta name="description"
-        content="Real-life hide and seek with live location pings. Make a game, share the code, and hunt your friends.">
+        content="Real-life hide and seek games with live location pings. Five game modes. Make a game, share the code, and play.">
     <meta name="theme-color" content="#101c26">
     <meta property="og:title" content="Manhunt">
-    <meta property="og:description" content="Real-life hide and seek with live location pings.">
+    <meta property="og:description" content="Real-life hide and seek games with live location pings.">
     <link rel="icon" href="logo.svg" type="image/svg+xml">
     <link rel="apple-touch-icon" href="apple-touch-icon.png">
     <link rel="manifest" href="manifest.json">
@@ -29,17 +29,18 @@
             <img src="logo.svg" alt="" width="34" height="34">
             <span class="logo">Manhunt</span>
         </a>
-        <button id="btn-rules" class="link-btn" type="button">How to play</button>
+        <div class="top-actions">
+            <button id="btn-profile" class="link-btn" type="button">Profile</button>
+            <button id="btn-rules" class="link-btn" type="button">How to play</button>
+        </div>
     </header>
 
     <main>
-        <!-- Setup problem -->
         <section id="s-setup" class="screen">
             <h2>Setup needed</h2>
             <p class="sub" id="setup-msg"></p>
         </section>
 
-        <!-- Loading -->
         <section id="s-loading" class="screen active">
             <p class="sub">Connecting…</p>
         </section>
@@ -48,17 +49,21 @@
         <section id="s-landing" class="screen landing">
             <div class="hero-art"><img src="logo.svg" alt="" class="hero-logo" width="96" height="96"></div>
             <h2 class="hero-title">Manhunt</h2>
-            <p class="hero-sub">Hide and seek in the real world, with live pings on a map. Make a game, share the code,
-                start running.</p>
+            <p class="hero-sub">Real-world hide and seek with live pings on a map. Five game modes, one code to join.
+            </p>
             <button id="btn-play" class="primary" type="button">Play</button>
             <p id="landing-invite" class="sub hidden"></p>
             <ul class="player-list role-list">
-                <li class="hunter"><span><b>Hunters</b><br><span class="tag">Get a ping of every hider's location on a
-                            timer. Track them down and tag them.</span></span></li>
-                <li class="hider"><span><b>Hiders</b><br><span class="tag">Vanish before the head start ends. Stay
-                            hidden while the pings keep coming.</span></span></li>
-                <li class="spy"><span><b>The spy</b><br><span class="tag">A hider dressed as a hunter. Blend in, and
-                            nobody wins until you're found.</span></span></li>
+                <li class="hunter"><span><b>Classic Manhunt</b><br><span class="tag">Hunters get pings of the hiders. A
+                            spy hides among the hunters.</span></span></li>
+                <li class="hider"><span><b>Infection</b><br><span class="tag">Every hider you catch joins your
+                            side.</span></span></li>
+                <li class="spy"><span><b>Sardines</b><br><span class="tag">One hides. Whoever finds them hides too. Last
+                            seeker loses.</span></span></li>
+                <li class="target"><span><b>Assassin</b><br><span class="tag">A secret target for everyone. Take yours
+                            out and inherit theirs.</span></span></li>
+                <li class="bomb"><span><b>Hot Potato</b><br><span class="tag">Pass the bomb before the hidden fuse runs
+                            out.</span></span></li>
             </ul>
             <button id="btn-install" class="link-btn hidden" type="button">Install the app</button>
             <p id="ios-hint" class="sub small hidden">On iPhone: tap the Share button, then "Add to Home Screen".</p>
@@ -66,7 +71,6 @@
                 in public places.</p>
         </section>
 
-        <!-- 1. Username -->
         <section id="s-name" class="screen">
             <h2>Pick a username</h2>
             <p class="sub">This is how other players will see you.</p>
@@ -75,7 +79,6 @@
             <p id="err-name" class="err"></p>
         </section>
 
-        <!-- 2. Create or join -->
         <section id="s-home" class="screen">
             <h2>Hi, <span id="hello-name"></span></h2>
             <p id="invite-hint" class="sub hidden"></p>
@@ -93,18 +96,25 @@
         <section id="s-lobby" class="screen">
             <p class="sub">Game code</p>
             <div class="code-big" id="lobby-code"></div>
-            <div class="row">
+            <div class="row wrap">
                 <button id="btn-share" class="primary" type="button">Invite friends</button>
                 <button id="btn-copy" type="button">Copy code</button>
+                <button id="btn-qr" type="button">QR code</button>
+                <button id="btn-spec-link" class="hidden" type="button">Spectator link</button>
             </div>
 
             <div class="notice loc-bar hidden">
                 <span class="loc-msg"></span>
                 <button class="mini btn-enable-loc" type="button">Enable location</button>
             </div>
+            <p id="sun-note" class="sub small"></p>
 
             <h3>Players <span id="lobby-count"></span></h3>
             <ul id="lobby-list" class="player-list"></ul>
+            <button id="btn-ready" type="button">I'm ready</button>
+
+            <h3>Game mode</h3>
+            <div id="mode-list" class="mode-grid"></div>
 
             <h3>Game settings</h3>
             <div id="presets" class="chips">
@@ -113,16 +123,21 @@
                 <button class="mini chip" data-preset="marathon" type="button">Marathon</button>
             </div>
             <div class="settings">
-                <label>Hiding time
+                <label>Head start
                     <select id="set-hide">
+                        <option value="60">1 minute</option>
+                        <option value="120">2 minutes</option>
                         <option value="180">3 minutes</option>
+                        <option value="240">4 minutes</option>
                         <option value="300">5 minutes</option>
                         <option value="600">10 minutes</option>
                     </select>
                 </label>
                 <label>Ping every
                     <select id="set-ping">
+                        <option value="45">45 seconds</option>
                         <option value="60">60 seconds</option>
+                        <option value="75">75 seconds</option>
                         <option value="90">90 seconds</option>
                         <option value="120">2 minutes</option>
                     </select>
@@ -131,8 +146,10 @@
                     <select id="set-duration">
                         <option value="0">No limit</option>
                         <option value="900">15 minutes</option>
+                        <option value="1200">20 minutes</option>
                         <option value="1800">30 minutes</option>
                         <option value="2700">45 minutes</option>
+                        <option value="3600">60 minutes</option>
                     </select>
                 </label>
                 <label>Play area
@@ -144,7 +161,14 @@
                         <option value="1000">1 km</option>
                     </select>
                 </label>
-                <label>Hunters
+                <label>Area shrinks
+                    <select id="set-shrink">
+                        <option value="0">Never</option>
+                        <option value="1">Slowly</option>
+                        <option value="2">Fast</option>
+                    </select>
+                </label>
+                <label data-modes="classic infection">Hunters
                     <select id="set-hunters">
                         <option value="0">Automatic</option>
                         <option value="1">1</option>
@@ -154,14 +178,102 @@
                         <option value="5">5</option>
                     </select>
                 </label>
-                <label>Spy
+                <label data-modes="classic infection">Spy
                     <select id="set-spy">
                         <option value="1">On</option>
                         <option value="0">Off</option>
                     </select>
                 </label>
+                <label data-modes="classic">Special roles
+                    <select id="set-specials">
+                        <option value="0">Off</option>
+                        <option value="1">On</option>
+                    </select>
+                </label>
+                <label data-modes="classic infection sardines assassin">Cloak and decoy
+                    <select id="set-powers">
+                        <option value="1">On</option>
+                        <option value="0">Off</option>
+                    </select>
+                </label>
+                <label data-modes="classic infection sardines">Hider missions
+                    <select id="set-missions">
+                        <option value="0">Off</option>
+                        <option value="1">On</option>
+                    </select>
+                </label>
+                <label data-modes="classic infection sardines assassin">Fuzzy early pings
+                    <select id="set-fuzzy">
+                        <option value="0">Off</option>
+                        <option value="1">On</option>
+                    </select>
+                </label>
+                <label data-modes="classic infection sardines">Safe base
+                    <select id="set-base">
+                        <option value="0">Off</option>
+                        <option value="1">On</option>
+                    </select>
+                </label>
+                <label data-modes="classic infection assassin ctf">Bounty
+                    <select id="set-bounty">
+                        <option value="0">Off</option>
+                        <option value="1">On</option>
+                    </select>
+                </label>
+                <label data-modes="classic infection sardines assassin ctf">Supply drops
+                    <select id="set-drops">
+                        <option value="0">Off</option>
+                        <option value="1">On</option>
+                    </select>
+                </label>
+                <label>Random twists
+                    <select id="set-twists">
+                        <option value="0">Off</option>
+                        <option value="1">Mild</option>
+                        <option value="2">Wild</option>
+                    </select>
+                </label>
+                <label data-modes="classic infection sardines assassin ctf">Danger pulse
+                    <select id="set-alert">
+                        <option value="1">On</option>
+                        <option value="0">Off</option>
+                    </select>
+                </label>
+                <label data-modes="classic infection sardines">Fair roles
+                    <select id="set-fair">
+                        <option value="1">On</option>
+                        <option value="0">Off</option>
+                    </select>
+                </label>
+                <label data-modes="ctf">Captures to win
+                    <select id="set-ctfTarget">
+                        <option value="1">1</option>
+                        <option value="3">3</option>
+                        <option value="5">5</option>
+                    </select>
+                </label>
+                <label data-modes="ctf">Distance between flags
+                    <select id="set-ctfDist">
+                        <option value="100">100 m</option>
+                        <option value="200">200 m</option>
+                        <option value="300">300 m</option>
+                        <option value="500">500 m</option>
+                    </select>
+                </label>
+                <label>Spectators
+                    <select id="set-spectate">
+                        <option value="0">Off</option>
+                        <option value="1">On</option>
+                    </select>
+                </label>
             </div>
-            <p id="settings-hint" class="sub"></p>
+            <p id="settings-hint" class="sub small"></p>
+
+            <div id="score-wrap" class="hidden">
+                <h3>Series scoreboard</h3>
+                <ul id="score-list" class="player-list"></ul>
+                <button id="btn-reset-scores" class="link-btn hidden" type="button">Reset scores</button>
+            </div>
 
             <p id="lobby-hint" class="sub"></p>
             <button id="btn-start" class="primary" type="button">Start game</button>
@@ -180,7 +292,11 @@
             </div>
             <div id="phase-bar" class="phase"><i></i></div>
             <div id="hide-wait" class="notice"></div>
-            <div id="out-banner" class="notice hidden">You're out. You can still chat and follow the action below.</div>
+            <div id="out-banner" class="notice hidden">You're out. You can still chat and follow along. <button
+                    id="btn-watch" class="mini" type="button">Watch the action</button></div>
+            <div id="twist-banner" class="notice twist hidden"></div>
+            <div id="danger-warn" class="notice warn hidden"></div>
+            <ul id="sos-list" class="sos-list"></ul>
             <div class="notice loc-bar hidden">
                 <span class="loc-msg"></span>
                 <button class="mini btn-enable-loc" type="button">Enable location</button>
@@ -189,14 +305,35 @@
             <div class="map-wrap">
                 <div id="map"></div>
                 <button id="btn-recenter" class="mini map-btn" type="button">My location</button>
+                <button id="btn-style" class="mini map-btn right" type="button">Map: street</button>
+            </div>
+            <div id="pin-bar" class="chips pin-bar hidden">
+                <button class="mini chip" data-pin="Check here" type="button">Check here</button>
+                <button class="mini chip" data-pin="I'm here" type="button">I'm here</button>
+                <button class="mini chip" data-pin="Danger" type="button">Danger</button>
+                <button class="mini chip" data-pin="Meet up" type="button">Meet up</button>
+                <button class="mini chip" id="btn-pin-here" type="button">At my location</button>
+                <button class="mini chip" id="btn-pin-cancel" type="button">Cancel</button>
             </div>
             <div id="map-fallback" class="notice hidden"></div>
             <p id="map-status" class="sub"></p>
+            <p id="mission-status" class="sub mission hidden"></p>
+            <p id="base-status" class="sub hidden"></p>
+            <p id="drop-status" class="sub drop hidden"></p>
             <p id="time-left" class="sub"></p>
+
+            <div id="powers" class="chips hidden">
+                <button id="btn-cloak" class="mini chip" type="button">Cloak</button>
+                <button id="btn-decoy" class="mini chip" type="button">Decoy</button>
+                <button id="btn-trap" class="mini chip" type="button">Set trap</button>
+                <button id="btn-scan" class="mini chip" type="button">Scan</button>
+                <button id="btn-ghost-peek" class="mini chip hidden" type="button">Ghost: peek (20s)</button>
+                <button id="btn-ghost-delay" class="mini chip hidden" type="button">Ghost: delay the ping</button>
+            </div>
 
             <div id="radar-wrap" class="radar-wrap hidden">
                 <svg id="radar" class="radar" viewBox="-110 -110 220 220" role="img"
-                    aria-label="Radar of pinged hiders">
+                    aria-label="Radar of pinged players">
                     <defs>
                         <linearGradient id="sweepGrad" x1="0" y1="0" x2="1" y2="0">
                             <stop offset="0" stop-color="#f2b134" stop-opacity="0" />
@@ -206,40 +343,75 @@
                     <circle class="ring" r="99" />
                     <circle class="ring" r="66" />
                     <circle class="ring" r="33" />
-                    <line class="axis" x1="0" y1="-99" x2="0" y2="99" />
-                    <line class="axis" x1="-99" y1="0" x2="99" y2="0" />
-                    <text class="north" x="0" y="-102" text-anchor="middle">N</text>
-                    <g id="radar-sweep">
-                        <path d="M0 0 L0 -99 A99 99 0 0 1 49.5 -85.7 Z" fill="url(#sweepGrad)" />
-                        <animateTransform attributeName="transform" type="rotate" from="0 0 0" to="360 0 0" dur="4s"
-                            repeatCount="indefinite" />
+                    <g id="radar-rot">
+                        <line class="axis" x1="0" y1="-99" x2="0" y2="99" />
+                        <line class="axis" x1="-99" y1="0" x2="99" y2="0" />
+                        <text class="north" x="0" y="-102" text-anchor="middle">N</text>
+                        <g id="radar-sweep">
+                            <path d="M0 0 L0 -99 A99 99 0 0 1 49.5 -85.7 Z" fill="url(#sweepGrad)" />
+                            <animateTransform attributeName="transform" type="rotate" from="0 0 0" to="360 0 0" dur="4s"
+                                repeatCount="indefinite" />
+                        </g>
+                        <g id="radar-dots"></g>
                     </g>
-                    <g id="radar-dots"></g>
                     <circle class="you" r="4" />
                 </svg>
                 <p id="radar-scale" class="sub small"></p>
+                <button id="btn-compass" class="mini" type="button">Compass: off</button>
             </div>
 
             <h3 id="team-title">Players</h3>
             <ul id="team-list" class="player-list"></ul>
             <h3 id="feed-title" class="hidden">Activity</h3>
             <ul id="feed" class="feed"></ul>
-            <div class="row">
+            <div class="row wrap">
                 <button id="btn-caught" type="button">I got caught</button>
-                <button id="btn-end" type="button">End game</button>
+                <button id="btn-pause" class="hidden" type="button">Pause game</button>
+                <button id="btn-end" class="hidden" type="button">End game</button>
+                <button id="btn-pin" type="button">Drop pin</button>
+                <button id="btn-stealth" type="button">Stealth screen</button>
+                <button id="btn-sos" class="danger-btn" type="button">SOS</button>
             </div>
-            <button id="btn-sound" class="link-btn" type="button">Sound: on</button>
+            <div class="row wrap">
+                <button id="btn-sound" class="link-btn" type="button">Sound: on</button>
+                <button id="btn-notify" class="link-btn" type="button">Turn on notifications</button>
+            </div>
+        </section>
+
+        <!-- Spectate -->
+        <section id="s-spectate" class="screen wide">
+            <h2 id="spec-title">Watching</h2>
+            <p id="spec-note" class="sub"></p>
+            <div id="spec-clock" class="clock-time"></div>
+            <div id="spec-map"></div>
+            <ul id="spec-list" class="player-list"></ul>
+            <ul id="spec-feed" class="feed"></ul>
+            <button id="btn-spec-back" type="button">Back</button>
         </section>
 
         <!-- 5. Results -->
         <section id="s-end" class="screen">
             <h2 id="end-title" class="end-title"></h2>
             <p class="sub" id="end-sub"></p>
+            <ul id="end-badges" class="player-list"></ul>
             <h3>Highlights</h3>
             <ul id="end-awards" class="player-list"></ul>
             <h3>Everyone</h3>
             <ul id="end-list" class="player-list"></ul>
-            <button id="btn-share-result" class="primary" type="button">Share results</button>
+            <div id="vote-wrap">
+                <h3>Vote for the next game</h3>
+                <div id="vote-list" class="mode-grid"></div>
+            </div>
+            <button id="btn-replay" type="button">Watch the replay</button>
+            <div id="replay-wrap" class="hidden">
+                <div id="replay-map"></div>
+                <div class="row">
+                    <button id="btn-replay-play" class="mini" type="button">Pause</button>
+                    <span id="replay-time" class="sub"></span>
+                </div>
+            </div>
+            <button id="btn-share-card" class="primary" type="button">Share results card</button>
+            <button id="btn-share-result" type="button">Share as text</button>
             <button id="btn-lobby" type="button">Back to lobby</button>
             <button id="btn-again" type="button">Leave game</button>
         </section>
@@ -251,17 +423,33 @@
             class="badge hidden"></span></button>
     <div id="toast" class="toast hidden"></div>
 
-    <!-- Catch confirmation (shown to the hider being caught) -->
+    <div id="pause-overlay" class="overlay hidden">
+        <div class="sheet">
+            <h3>Game paused</h3>
+            <p class="reveal-text">The host paused the game. Timers are frozen until they resume.</p>
+        </div>
+    </div>
+    <div id="stun-overlay" class="overlay stun hidden">
+        <div class="sheet">
+            <h3 id="stun-title">Stunned by a trap!</h3>
+            <p class="reveal-text"><span id="stun-text">Stand still for</span> <b id="stun-left">30</b> seconds.</p>
+        </div>
+    </div>
+    <div id="stealth-overlay" class="stealth hidden">
+        <div id="stealth-time">--:--</div>
+        <div id="stealth-alert"></div>
+        <div class="stealth-hint">Double-tap to exit</div>
+    </div>
+
     <div id="req-overlay" class="overlay hidden">
         <div class="sheet">
-            <h3>Were you caught?</h3>
+            <h3 id="req-title">Were you caught?</h3>
             <p id="req-text" class="reveal-text"></p>
-            <button id="btn-req-yes" class="primary" type="button">Yes, I was caught</button>
-            <button id="btn-req-no" type="button">No, I wasn't</button>
+            <button id="btn-req-yes" class="primary" type="button">Yes</button>
+            <button id="btn-req-no" type="button">No</button>
         </div>
     </div>
 
-    <!-- Chat -->
     <div id="chat" class="overlay chat-overlay hidden">
         <div class="sheet chat-sheet">
             <div class="chat-head">
@@ -277,7 +465,53 @@
         </div>
     </div>
 
-    <!-- Rules / role overlay -->
+    <div id="profile" class="overlay hidden">
+        <div class="sheet">
+            <h3>Your profile</h3>
+            <p class="sub">Pick an emoji to use instead of your initial.</p>
+            <div id="emoji-grid" class="emoji-grid"></div>
+            <h3>Your stats</h3>
+            <ul id="stats-list" class="player-list"></ul>
+            <h3>Badges</h3>
+            <ul id="badge-list" class="player-list"></ul>
+            <button id="btn-history" type="button">Game history</button>
+            <button id="btn-profile-close" class="primary" type="button">Done</button>
+        </div>
+    </div>
+
+    <div id="history" class="overlay hidden">
+        <div class="sheet">
+            <h3>Game history</h3>
+            <ul id="hist-list" class="player-list"></ul>
+            <button id="btn-history-close" class="primary" type="button">Close</button>
+        </div>
+    </div>
+
+    <div id="hist-detail" class="overlay hidden">
+        <div class="sheet">
+            <h3 id="hist-title"></h3>
+            <p id="hist-sub" class="sub"></p>
+            <ul id="hist-awards" class="player-list"></ul>
+            <ul id="hist-players" class="player-list"></ul>
+            <button id="btn-hist-replay" type="button">Watch the replay</button>
+            <div id="hist-replay-wrap" class="hidden">
+                <div id="hist-replay-map" class="replay-map"></div>
+                <div class="row"><button id="btn-hist-play" class="mini" type="button">Pause</button><span
+                        id="hist-time" class="sub"></span></div>
+            </div>
+            <button id="btn-hist-close" class="primary" type="button">Close</button>
+        </div>
+    </div>
+
+    <div id="qr" class="overlay hidden">
+        <div class="sheet qr-sheet">
+            <h3>Scan to join</h3>
+            <img id="qr-img" class="qr-img" alt="QR code to join the game" width="260" height="260">
+            <p id="qr-code" class="code-big small-code"></p>
+            <button id="btn-qr-close" class="primary" type="button">Close</button>
+        </div>
+    </div>
+
     <div id="overlay" class="overlay hidden">
         <div class="sheet">
             <div id="role-reveal" class="hidden">
@@ -289,21 +523,8 @@
                     <p id="reveal-text" class="reveal-text"></p>
                 </div>
             </div>
-            <h3>How it works</h3>
-            <ol class="rules">
-                <li>Up to 20 players join one game with a code. Roles are random: hunters, hiders and a spy.</li>
-                <li>Hiders get <b id="rule-hide">5 minutes</b> to hide. Hunters wait.</li>
-                <li>Then hunters get a ping of the hiders' locations on the map every <b id="rule-ping">90 seconds</b>.
-                    Hiders get a warning each time.</li>
-                <li>When a hunter tags a hider, they tap <b>Catch</b>. The hider then has to <b>confirm</b> they were
-                    caught.</li>
-                <li id="rule-spy">The spy is a hider who pretends to be a hunter. Each hunter gets <b>one
-                        accusation</b>. A right guess puts the spy out right away. If the spy is never caught, the spy
-                    wins.</li>
-                <li>Hunters win when every hider is caught.</li>
-                <li>Use the Chat button to talk to everyone or just your team.</li>
-                <li>Stay safe: stay off roads and private property, and don't play alone in the dark.</li>
-            </ol>
+            <h3 id="rules-title">How it works</h3>
+            <ol id="rules-list" class="rules"></ol>
             <button id="btn-overlay-ok" class="primary" type="button">Got it</button>
         </div>
     </div>
