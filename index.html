@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Manhunt</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+        href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,800&family=Instrument+Sans:wght@400;600&display=swap"
+        rel="stylesheet">
+    <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+    <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+
+    <header class="topbar">
+        <h1 class="logo">Manhunt</h1>
+        <button id="btn-rules" class="link-btn" type="button">How to play</button>
+    </header>
+
+    <main>
+        <!-- Setup problem -->
+        <section id="s-setup" class="screen">
+            <h2>Setup needed</h2>
+            <p class="sub" id="setup-msg"></p>
+        </section>
+
+        <!-- Loading -->
+        <section id="s-loading" class="screen active">
+            <p class="sub">Connecting…</p>
+        </section>
+
+        <!-- 1. Username -->
+        <section id="s-name" class="screen">
+            <h2>Pick a username</h2>
+            <p class="sub">This is how other players will see you.</p>
+            <input id="in-name" type="text" maxlength="16" placeholder="Username" autocomplete="off">
+            <button id="btn-name" class="primary" type="button">Continue</button>
+            <p id="err-name" class="err"></p>
+        </section>
+
+        <!-- 2. Create or join -->
+        <section id="s-home" class="screen">
+            <h2>Hi, <span id="hello-name"></span></h2>
+            <button id="btn-create" class="primary" type="button">Create a game</button>
+            <div class="divider"><span>or join with a code</span></div>
+            <div class="row">
+                <input id="in-code" type="text" maxlength="5" placeholder="CODE" autocomplete="off" class="code-input">
+                <button id="btn-join" type="button">Join</button>
+            </div>
+            <p id="err-home" class="err"></p>
+            <button id="btn-rename" class="link-btn" type="button">Change username</button>
+        </section>
+
+        <!-- 3. Lobby -->
+        <section id="s-lobby" class="screen">
+            <p class="sub">Game code</p>
+            <div class="code-big" id="lobby-code"></div>
+            <button id="btn-copy" class="link-btn" type="button">Copy code</button>
+            <h3>Players <span id="lobby-count"></span></h3>
+            <ul id="lobby-list" class="player-list"></ul>
+            <p id="lobby-hint" class="sub"></p>
+            <button id="btn-start" class="primary" type="button">Start game</button>
+            <button id="btn-leave" type="button">Leave</button>
+            <p id="err-lobby" class="err"></p>
+        </section>
+
+        <!-- 4. Game -->
+        <section id="s-game" class="screen wide">
+            <div class="hud">
+                <div class="role-chip" id="role-chip"></div>
+                <div class="clock">
+                    <div class="clock-label" id="clock-label"></div>
+                    <div class="clock-time" id="clock-time"></div>
+                </div>
+            </div>
+            <div id="hide-wait" class="notice"></div>
+            <div id="map"></div>
+            <div id="map-fallback" class="notice hidden"></div>
+            <p id="map-status" class="sub"></p>
+            <h3 id="team-title">Players</h3>
+            <ul id="team-list" class="player-list"></ul>
+            <div class="row">
+                <button id="btn-caught" type="button">I got caught</button>
+                <button id="btn-end" type="button">End game</button>
+            </div>
+        </section>
+
+        <!-- 5. Results -->
+        <section id="s-end" class="screen">
+            <h2 id="end-title"></h2>
+            <p class="sub" id="end-sub"></p>
+            <ul id="end-list" class="player-list"></ul>
+            <button id="btn-lobby" class="primary" type="button">Back to lobby</button>
+            <button id="btn-again" type="button">Leave game</button>
+        </section>
+    </main>
+
+    <div id="toast" class="toast hidden"></div>
+
+    <!-- Rules / role overlay -->
+    <div id="overlay" class="overlay hidden">
+        <div class="sheet">
+            <div id="role-reveal" class="hidden">
+                <p class="sub">Your role</p>
+                <div id="reveal-role" class="reveal-role"></div>
+                <p id="reveal-text" class="reveal-text"></p>
+            </div>
+            <h3>How it works</h3>
+            <ol class="rules">
+                <li>Up to 20 players join one game with a code. Roles are random: hunters, hiders and one spy.</li>
+                <li>Hiders get <b>5 minutes</b> to hide. Hunters wait.</li>
+                <li>Then hunters get a ping of the hiders' locations on the map every <b>1 minute 30 seconds</b>.</li>
+                <li>Hunters tap <b>Catch</b> when they tag a hider. Hiders can also tap "I got caught".</li>
+                <li>The spy is a hider who pretends to be a hunter. Each hunter gets <b>one accusation</b> to expose the
+                    spy. If the spy is never caught, the spy wins.</li>
+                <li>Hunters win when every hider and the spy are caught.</li>
+            </ol>
+            <button id="btn-overlay-ok" class="primary" type="button">Got it</button>
+        </div>
+    </div>
+
+    <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+    <script type="module" src="app.js"></script>
+</body>
+
+</html>

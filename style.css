@@ -1,0 +1,441 @@
+:root {
+    --bg: #101c26;
+    --bg2: #172a38;
+    --line: #2a4558;
+    --text: #e8eef2;
+    --muted: #8fa6b5;
+    --amber: #f2b134;
+    --hunter: #ff6b57;
+    --hider: #4fd18b;
+    --spy: #b794ff;
+}
+
+* {
+    box-sizing: border-box
+}
+
+html,
+body {
+    margin: 0;
+    min-height: 100%
+}
+
+body {
+    font-family: "Instrument Sans", system-ui, sans-serif;
+    color: var(--text);
+    background:
+        repeating-radial-gradient(circle at 80% 10%, transparent 0 38px, rgba(143, 166, 181, .07) 39px 40px),
+        repeating-radial-gradient(circle at 10% 90%, transparent 0 52px, rgba(143, 166, 181, .06) 53px 54px),
+        var(--bg);
+    background-attachment: fixed;
+}
+
+.hidden {
+    display: none !important
+}
+
+.topbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 16px 20px;
+    max-width: 720px;
+    margin: 0 auto
+}
+
+.logo {
+    font-family: "Bricolage Grotesque", sans-serif;
+    font-weight: 800;
+    font-size: 1.8rem;
+    letter-spacing: -.02em;
+    margin: 0
+}
+
+main {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 0 20px 60px
+}
+
+.screen {
+    display: none;
+    flex-direction: column;
+    gap: 14px;
+    max-width: 420px;
+    margin: 30px auto 0
+}
+
+.screen.active {
+    display: flex
+}
+
+.screen.wide {
+    max-width: none;
+    margin-top: 8px
+}
+
+h2,
+h3 {
+    font-family: "Bricolage Grotesque", sans-serif;
+    margin: 0
+}
+
+h2 {
+    font-size: 2rem;
+    font-weight: 800;
+    letter-spacing: -.02em
+}
+
+h3 {
+    font-size: 1.1rem;
+    font-weight: 500;
+    color: var(--muted);
+    margin-top: 10px
+}
+
+.sub {
+    color: var(--muted);
+    margin: 0
+}
+
+.err {
+    color: var(--hunter);
+    min-height: 1.2em;
+    margin: 0
+}
+
+input {
+    font: inherit;
+    color: var(--text);
+    background: var(--bg2);
+    border: 1.5px solid var(--line);
+    border-radius: 8px;
+    padding: 13px 14px;
+    width: 100%;
+    outline: none
+}
+
+input:focus,
+button:focus-visible {
+    outline: 2px solid var(--amber);
+    outline-offset: 2px
+}
+
+button {
+    font: inherit;
+    font-weight: 600;
+    color: var(--text);
+    background: var(--bg2);
+    border: 1.5px solid var(--line);
+    border-radius: 8px;
+    padding: 13px 18px;
+    cursor: pointer
+}
+
+button:hover {
+    border-color: var(--muted)
+}
+
+button.primary {
+    background: var(--amber);
+    border-color: var(--amber);
+    color: #1a1405
+}
+
+button:disabled {
+    opacity: .4;
+    cursor: not-allowed
+}
+
+.link-btn {
+    background: none;
+    border: none;
+    color: var(--muted);
+    padding: 6px 0;
+    text-decoration: underline;
+    align-self: flex-start
+}
+
+.row {
+    display: flex;
+    gap: 10px
+}
+
+.row button {
+    white-space: nowrap
+}
+
+.divider {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    color: var(--muted);
+    font-size: .9rem
+}
+
+.divider::before,
+.divider::after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: var(--line)
+}
+
+.code-input {
+    text-transform: uppercase;
+    letter-spacing: .3em;
+    text-align: center;
+    font-weight: 600
+}
+
+.code-big {
+    font-family: "Bricolage Grotesque", sans-serif;
+    font-weight: 800;
+    font-size: 3.6rem;
+    letter-spacing: .14em;
+    color: var(--amber)
+}
+
+.player-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px
+}
+
+.player-list li {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: var(--bg2);
+    border-left: 4px solid var(--line);
+    padding: 10px 14px;
+    border-radius: 0 8px 8px 0
+}
+
+.player-list li.hunter {
+    border-color: var(--hunter)
+}
+
+.player-list li.hider {
+    border-color: var(--hider)
+}
+
+.player-list li.spy {
+    border-color: var(--spy)
+}
+
+.player-list li.caught {
+    opacity: .45;
+    text-decoration: line-through
+}
+
+.tag {
+    font-size: .8rem;
+    color: var(--muted)
+}
+
+.hud {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px
+}
+
+.role-chip {
+    font-family: "Bricolage Grotesque", sans-serif;
+    font-weight: 800;
+    font-size: 1.3rem;
+    padding: 6px 14px;
+    border-radius: 8px;
+    background: var(--bg2);
+    border: 1.5px solid var(--line)
+}
+
+.role-chip.hunter {
+    color: var(--hunter);
+    border-color: var(--hunter)
+}
+
+.role-chip.hider {
+    color: var(--hider);
+    border-color: var(--hider)
+}
+
+.role-chip.spy {
+    color: var(--spy);
+    border-color: var(--spy)
+}
+
+.clock {
+    text-align: right
+}
+
+.clock-label {
+    color: var(--muted);
+    font-size: .85rem
+}
+
+.clock-time {
+    font-family: "Bricolage Grotesque", sans-serif;
+    font-weight: 800;
+    font-size: 2.4rem;
+    font-variant-numeric: tabular-nums;
+    line-height: 1
+}
+
+#map {
+    width: 100%;
+    height: 55vh;
+    min-height: 300px;
+    border-radius: 12px;
+    border: 1.5px solid var(--line);
+    background: var(--bg2)
+}
+
+.notice {
+    background: var(--bg2);
+    border: 1.5px dashed var(--line);
+    border-radius: 8px;
+    padding: 12px 14px;
+    color: var(--muted)
+}
+
+.notice:empty {
+    display: none
+}
+
+.overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(8, 14, 20, .85);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    z-index: 10;
+    overflow: auto
+}
+
+.sheet {
+    background: var(--bg);
+    border: 1.5px solid var(--line);
+    border-radius: 14px;
+    padding: 24px;
+    max-width: 460px;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 12px
+}
+
+.reveal-role {
+    font-family: "Bricolage Grotesque", sans-serif;
+    font-weight: 800;
+    font-size: 3rem;
+    line-height: 1
+}
+
+.reveal-role.hunter {
+    color: var(--hunter)
+}
+
+.reveal-role.hider {
+    color: var(--hider)
+}
+
+.reveal-role.spy {
+    color: var(--spy)
+}
+
+.reveal-text {
+    margin: 0 0 6px
+}
+
+.rules {
+    margin: 0;
+    padding-left: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    line-height: 1.45
+}
+
+@media (prefers-reduced-motion:no-preference) {
+    button {
+        transition: border-color .15s
+    }
+}
+
+/* ---- v2 additions ---- */
+.dot {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    border: 3px solid #fff;
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, .3)
+}
+
+.dot.me {
+    background: #4aa3ff
+}
+
+.dot.ping {
+    width: 28px;
+    height: 28px;
+    background: var(--hunter);
+    color: #fff;
+    font: 800 .85rem "Bricolage Grotesque", sans-serif;
+    display: flex;
+    align-items: center;
+    justify-content: center
+}
+
+@media (prefers-reduced-motion:no-preference) {
+    .dot.ping {
+        animation: pulse 1.4s ease-out 3
+    }
+
+    @keyframes pulse {
+        0% {
+            box-shadow: 0 0 0 0 rgba(255, 107, 87, .8)
+        }
+
+        100% {
+            box-shadow: 0 0 0 26px rgba(255, 107, 87, 0)
+        }
+    }
+}
+
+.mini {
+    padding: 6px 12px;
+    font-size: .85rem
+}
+
+.mini.danger {
+    border-color: var(--hunter);
+    color: var(--hunter)
+}
+
+.toast {
+    position: fixed;
+    left: 50%;
+    bottom: 24px;
+    transform: translateX(-50%);
+    background: var(--amber);
+    color: #1a1405;
+    font-weight: 600;
+    padding: 12px 18px;
+    border-radius: 8px;
+    z-index: 20;
+    max-width: 90vw;
+    text-align: center
+}
+
+.player-list li .actions {
+    display: flex;
+    gap: 8px;
+    align-items: center
+}
