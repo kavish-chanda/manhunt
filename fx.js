@@ -2,13 +2,15 @@
 import { $ } from "./util.js";
 
 export const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+let quiet = false;
+export const setQuiet = v => { quiet = v; };
 let audioCtx = null, soundOn = localStorage.getItem("mh_sound") !== "off";
 export const soundEnabled = () => soundOn;
 export function setSound(v) { soundOn = v; localStorage.setItem("mh_sound", v ? "on" : "off"); }
 export function unlockAudio() { try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume(); } catch (e) { } }
 document.addEventListener("pointerdown", unlockAudio, { once: true });
 export function beep(freqs = [880], dur = 0.16) {
-    if (!soundOn || !audioCtx) return;
+    if (!soundOn || quiet || !audioCtx) return;
     try {
         freqs.forEach((f, i) => {
             const o = audioCtx.createOscillator(), g = audioCtx.createGain(), t = audioCtx.currentTime + i * (dur + 0.05);
